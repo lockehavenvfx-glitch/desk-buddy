@@ -1,0 +1,27 @@
+# Deer art set. One entry per animation cycle; config/states.yaml says which mood plays which.
+#
+# source_dir: folder of PNGs (frame_0001.png, frame_0002.png, ...), relative to this file or
+#             absolute. Transparent or black background. Any resolution; the baker fits it
+#             to the panel using config/display.yaml.
+# fps:        the rate the sequence was rendered at. Leave out to use display.fps.
+# loop:       true for cycles.
+#
+# To add a cycle: render it into a new folder here, add an entry below, point a mood at it
+# in config/states.yaml (and delete that mood's `effect` and `placeholder` lines), then run
+#   python -m deskbuddy.art.bake
+
+name: deer
+body_tint: false      # deer colours are baked as rendered; the firmware's Lump recolour is off
+
+animations:
+  - name: idle
+    source_dir: idle
+    loop: true
+  - name: run
+    source_dir: run
+    loop: true
+
+# Not yet created (placeholders stand in, see config/states.yaml):
+#   needs_you  (moods alert and waiting)
+#   done
+#   night / sleeping

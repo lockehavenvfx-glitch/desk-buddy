@@ -1,0 +1,59 @@
+# Which animation each mood plays. Keys are the mood names the bridge and firmware use;
+# all ten must be present (the firmware looks several of them up by name).
+#
+#   idle      nothing going on                 working   Claude Code is busy
+#   alert     a session needs you              waiting   alert, 45 s later (board escalates)
+#   longhaul  working for 10 min (board)       done      a session just finished (3.5-8 s)
+#   awake     finished, not looked at yet      night     00:00-08:00, quiet
+#   meeting   calendar alarm (optional)        letter    Slack VIP message (optional)
+#
+# animation: a name from the active art set's manifest (art/deer/manifest.yaml).
+# base:      the mood this one is a variant of (the firmware uses it for routing); itself if omitted.
+# effect:    optional generated treatment, for moods with no cycle of their own yet.
+#            types: pulse_border {color, period_frames, width}
+#                   brighten_pulse {period_frames, gain}
+#                   dim {factor}
+# placeholder: true marks a mood that still needs its own animation. The bake report and the
+#            final report list these as "not yet created".
+
+moods:
+  idle:
+    animation: idle
+  working:
+    animation: run
+  longhaul:
+    animation: run
+    base: working
+  awake:
+    animation: idle
+
+  # TODO(deer art): needs_you has no cycle yet. Idle with an amber pulse stands in.
+  alert:
+    animation: idle
+    effect: {type: pulse_border, color: "#FFB547", period_frames: 24, width: 6}
+    placeholder: true
+  # TODO(deer art): same placeholder, pulsing faster once you have been kept waiting.
+  waiting:
+    animation: idle
+    base: alert
+    effect: {type: pulse_border, color: "#FFB547", period_frames: 12, width: 8}
+    placeholder: true
+  # TODO(deer art): done has no cycle yet. Run with a brightness pulse stands in.
+  done:
+    animation: run
+    effect: {type: brighten_pulse, period_frames: 12, gain: 1.35}
+    placeholder: true
+  # TODO(deer art): a sleeping cycle would be nicer. Dimmed idle stands in.
+  night:
+    animation: idle
+    base: idle
+    effect: {type: dim, factor: 0.35}
+    placeholder: true
+  # Only reached with calendar / Slack configured.
+  meeting:
+    animation: idle
+    effect: {type: pulse_border, color: "#3D8BFF", period_frames: 24, width: 6}
+    placeholder: true
+  letter:
+    animation: idle
+    placeholder: true

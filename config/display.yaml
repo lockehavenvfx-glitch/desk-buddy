@@ -1,0 +1,69 @@
+# Single source of truth for everything display-like, art-budget-like and device-like.
+# Code never repeats these numbers: it reads them through deskbuddy.config.
+# The firmware gets them through a header generated from this file at build time.
+
+display:
+  width: 240                 # pixels, as the panel and the baked frames see it
+  height: 240
+  pixel_format: rgb565       # the only format the firmware decodes
+  fps: 24                    # playback rate written into the art blob header
+  mirror: true               # the prism shows the panel mirrored (LovyanGFX rotation 4)
+  background: "#000000"      # composited behind transparent PNGs; black reads best in the glass
+  # The part of the panel the glass prism actually shows well. Used by the art crop and by
+  # the preview mask. Inset in pixels from each edge of the panel.
+  safe_area:
+    left: 12
+    top: 12
+    right: 12
+    bottom: 12
+  # Shape of the visible footprint for the preview tool: "square" or "rounded".
+  prism_footprint:
+    shape: rounded
+    corner_radius: 18
+
+art:
+  active: deer               # which art set flash/ota send: "deer" (art/deer) or "lump" (upstream blob)
+  budget_bytes: 12000000     # hard limit for a baked blob; must not exceed the partition
+  partition_name: lump       # looked up in firmware/partitions_lump.csv for offset and size
+  # How source frames are fitted into the safe area: "contain" keeps the whole frame,
+  # "cover" fills the safe area and crops the overflow.
+  fit: contain
+  resample: lanczos          # lanczos | bicubic | nearest
+  # Colour reduction. Plain run-length coding needs flat colour, so there is no dithering.
+  # The baker tries each palette size in order and keeps the first that fits the budget.
+  palette_ladder: [64, 32, 16, 8]
+  # Pixels whose brightest channel is at or below this (0-255) are snapped to the background,
+  # so near-black render noise does not break up the runs.
+  black_threshold: 10
+  outputs:
+    deer: build/art/deer.bin
+    lump: firmware/data/lump.bin
+
+device:
+  serial:
+    port: null               # e.g. "COM5" to force a port; null = auto-detect by USB id
+    baud: 115200             # command link
+    flash_baud: 921600
+    # USB ids that count as "the board", most likely first. pid null = any product id.
+    usb_ids:
+      - {vid: 0x1A86, pid: 0x55D3, label: "WCH CH343 USB-serial"}
+      - {vid: 0x1A86, pid: null,   label: "WCH USB-serial"}
+      - {vid: 0x303A, pid: null,   label: "Espressif native USB"}
+    rescan_seconds: 3        # how often to look for the board while it is absent
+    reset_settle_seconds: 4  # after a reset, wait this long for the port to come back
+  wifi:
+    host: lump.local         # or an IP address if .local names do not resolve here
+    command_port: 4210
+    ota_port: 80
+  flash:
+    paced: false             # true = always use the paced uploader (tools/paced_esptool.py)
+    chip: esp32s3
+    flash_mode: dio
+    flash_size: 16MB
+
+bridge:
+  http_host: 127.0.0.1
+  http_port: 47823           # upstream's port; hooks and the status line post here
+  task_name: DeskBuddyBridge
+  restart_count: 10          # Task Scheduler: restart on failure this many times...
+  restart_interval_seconds: 60   # ...this far apart

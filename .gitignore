@@ -23,3 +23,10 @@ HANDOFF.md
 
 # Reddit/launch drafts and media: local only
 promo/
+
+# Windows port: environments, baked art, generated firmware header
+.venv/
+build/
+*.egg-info/
+firmware/include/display_config.h
+.platformio/

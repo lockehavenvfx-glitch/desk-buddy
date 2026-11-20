@@ -1,0 +1,97 @@
+DEER FRAMES FOR THE DESK BUDDY DISPLAY
+Prompt for the Claude Code session that has the Unreal / Houdini deer context
+=====================================================================
+
+GOAL
+Render the deer as short looping PNG sequences for a tiny desk display: a 240x240 pixel
+ST7789 LCD seen through a glass prism cube. Another Claude Code session has built the
+pipeline that shrinks, colour-reduces and bakes these PNGs for the board. Your job is only
+to deliver clean PNG sequences into the folders below and report what you delivered.
+Do not edit anything else in D:\repos\desk-buddy.
+
+WHAT TO DELIVER
+Two cycles are required. Three more are optional; deliver them only if they are cheap to
+make from animation that already exists.
+
+  Required
+    idle   deer standing, breathing / ear flick / small head movement   D:\repos\desk-buddy\art\deer\idle
+    run    deer running in place (no travel across the frame)           D:\repos\desk-buddy\art\deer\run
+
+  Optional (each replaces a placeholder effect)
+    needs_you   deer looking straight at camera, alert, wanting attention   D:\repos\desk-buddy\art\deer\needs_you
+    done        a short happy beat: a hop, a head toss, a prance            D:\repos\desk-buddy\art\deer\done
+    sleep       deer lying down or curled up, slow breathing                D:\repos\desk-buddy\art\deer\sleep
+
+FILE FORMAT
+- PNG, 8-bit, RGBA with a transparent background. If alpha is not practical, use a pure
+  black (0,0,0) background instead. Do not mix the two within one cycle.
+- Square frames. Render at 480x480 or 720x720; the pipeline scales down to the panel.
+  Do not render at 240x240 yourself (the downscale is where the anti-aliasing comes from).
+- File names: frame_0001.png, frame_0002.png, ... four digits, starting at 0001, no gaps.
+- One folder per cycle, containing only that cycle's PNGs.
+- sRGB, with the display transform / tone mapping already applied. No EXR, no linear.
+
+TIMING
+- 24 frames per second. If a cycle is authored at another rate, render it at its own rate
+  and tell me the rate; do not retime it.
+- Every cycle must loop seamlessly. The last frame leads into the first: do NOT repeat the
+  first frame at the end.
+- Target lengths (art storage is limited to 12 MB for everything):
+    idle        48 frames (2 seconds); up to 96 is fine if the motion is gentle
+    run         one full stride, typically 12 to 24 frames
+    needs_you   24 to 48 frames
+    done        24 to 48 frames
+    sleep       48 to 96 frames
+  Aim for under 300 frames in total across all cycles.
+
+FRAMING
+- Same camera, same framing, same deer scale in every cycle, so switching between cycles
+  does not make the deer jump or change size.
+- The glass prism hides the outer edge of the panel. Keep the whole deer, including
+  antlers, ears, hooves and tail at the extremes of the motion, inside the central 85% of
+  the frame. Nothing important in the outer 7 to 8% on any side.
+- Fill that central area well: the deer should be as large as it can be without leaving it.
+  Side-on or three-quarter view reads best at this size.
+- Run cycle: the deer stays centred. No root motion across the frame, no moving ground.
+- No ground plane, no horizon, no cast shadow on a floor, no background elements.
+
+LOOK (this matters more than fidelity; the panel is 240 pixels across)
+- Bold, readable silhouette against black. Think logo or sprite, not film render.
+- Flat or near-flat shading with a few clear tones. An unlit / toon / cel material, or a
+  strong key light with hard terminator, is ideal. The storage format compresses flat
+  colour extremely well and smooth gradients very badly.
+- NO film grain, noise, dithering, motion blur, depth of field, bloom, glow, fog,
+  volumetrics, lens effects or vignette. Turn off temporal anti-aliasing ghosting if it
+  smears; plain spatial anti-aliasing on edges is fine.
+- No fur or hair cards that produce per-pixel noise. A smooth body is better.
+- Avoid very dark detail: anything darker than about RGB 10 is snapped to black.
+- Bright, saturated, light-on-dark colours read best through the glass. A light rim on the
+  silhouette helps.
+- Do NOT use pink, magenta or purple anywhere on the deer (colours where red is clearly
+  higher than green and blue is high). The board's firmware treats that colour range
+  specially. Browns, tans, oranges, creams, whites, greys, greens, blues and yellows are
+  all fine.
+- Keep the palette small and consistent across all cycles: the whole set is reduced to one
+  shared palette of at most 64 colours, possibly as few as 16.
+
+CHECK BEFORE YOU REPORT
+- Open the first and last frame of each cycle side by side: stepping last -> first must
+  look like any other consecutive pair.
+- Every folder has only PNGs, numbered with no gaps, all the same size.
+- Corners of every frame are fully transparent (or pure black).
+- Shrink one frame of each cycle to 240x240 and look at it: is it still obviously a deer,
+  and obviously what it is doing?
+
+REPORT BACK (paste this, filled in, so it can be handed to the other session)
+  For each cycle delivered:
+    name, folder, frame count, frame rate, resolution, background (alpha or black)
+  Which optional cycles were skipped.
+  Anything that could not meet the rules above, and why.
+
+HARD RULES
+- Write only inside D:\repos\desk-buddy\art\deer\<cycle>\ . Create those folders if needed.
+  Do not touch manifest.yaml or any other file in that repo.
+- Do not delete or overwrite existing project assets in Unreal or Houdini. Render to new
+  outputs. Ask before any destructive operation.
+- If a render will take more than a few minutes or needs a choice of look, show one test
+  frame of the idle cycle first and wait for a yes.

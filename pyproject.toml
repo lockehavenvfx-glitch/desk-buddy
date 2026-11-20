@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deskbuddy"
+version = "0.1.0"
+description = "Windows host for desk-buddy: platform services, board link, art pipeline, installers"
+requires-python = ">=3.10"
+dependencies = ["pyserial>=3.5", "PyYAML>=6.0"]
+
+[project.optional-dependencies]
+# upstream bridge extras (calendar); only needed if config.json sets calendar_ics
+calendar = ["icalendar", "recurring-ical-events"]
+art = ["Pillow>=10.0", "numpy>=1.24"]
+flash = ["esptool>=4.7", "platformio>=6.1"]
+dev = ["pyright>=1.1.380", "Pillow>=10.0", "numpy>=1.24"]
+
+[tool.setuptools]
+packages = ["deskbuddy", "deskbuddy.art", "deskbuddy.device", "deskbuddy.platform", "deskbuddy.platform.windows"]
+
+[tool.pyright]
+include = ["deskbuddy"]
+pythonVersion = "3.10"
+pythonPlatform = "Windows"
+typeCheckingMode = "strict"
+reportMissingTypeStubs = false
+reportMissingModuleSource = false
