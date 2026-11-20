@@ -66,9 +66,10 @@
 #include <esp_partition.h>
 #include <esp_ota_ops.h>
 #include "mbedtls/sha256.h"
+#include "display_config.h"
 
 constexpr int PIN_SCLK = 40, PIN_MOSI = 41, PIN_DC = 38, PIN_CS = 39, PIN_RST = 42, PIN_BL = 20;
-constexpr bool PRISM_MIRROR = true;  // rotations 4–7 are mirrored for the prism
+constexpr bool PRISM_MIRROR = DISPLAY_MIRROR;  // rotations 4–7 are mirrored for the prism
 constexpr uint32_t ESCALATE_MS = 45000, LONGHAUL_MS = 10UL * 60 * 1000;
 constexpr uint8_t BL_DAY = 255, BL_NIGHT = 70;
 constexpr uint32_t HOST_TIMEOUT_MS = 60000;    // bridge heartbeats every 15 s
@@ -87,7 +88,7 @@ class LGFX : public lgfx::LGFX_Device {
     bus.config(b); panel.setBus(&bus);
     auto p = panel.config();
     p.pin_cs = PIN_CS; p.pin_rst = PIN_RST; p.pin_busy = -1;
-    p.panel_width = 240; p.panel_height = 240; p.memory_width = 240; p.memory_height = 320;
+    p.panel_width = DISPLAY_WIDTH; p.panel_height = DISPLAY_HEIGHT; p.memory_width = DISPLAY_WIDTH; p.memory_height = 320;
     p.invert = true; p.readable = false;
     panel.config(p); setPanel(&panel);
   }
@@ -176,6 +177,7 @@ static float tintR = 255, tintG = 122, tintB = 69;        // current (fading) co
 static float goalR = 255, goalG = 122, goalB = 69;        // colour we're fading to
 static inline uint16_t sw16(uint16_t v) { return (v >> 8) | (v << 8); }
 static uint16_t recolor(uint16_t stored) {               // stored = byte-swapped RGB565
+  if (!ART_BODY_TINT) return stored;
   uint16_t v = sw16(stored);
   int r = (v >> 11) << 3, g = ((v >> 5) & 63) << 2, b = (v & 31) << 3;
   if (r < 8 && g < 8 && b < 8) return stored;            // black stays black
@@ -193,11 +195,11 @@ static void decodeFrame(uint16_t idx) {
   uint16_t* out = (uint16_t*)fb.getBuffer();
   int i = 0;
   uint16_t lastIn = 0xFFFF, lastOut = 0;
-  while (i < 240 * 240) {
+  while (i < DISPLAY_PIXELS) {
     int n = p[0]; uint16_t v = p[1] | (p[2] << 8); p += 3;
     if (v != lastIn) { lastIn = v; lastOut = recolor(v); }
     v = lastOut;
-    if (i + n > 240 * 240) n = 240 * 240 - i;
+    if (i + n > DISPLAY_PIXELS) n = DISPLAY_PIXELS - i;
     for (int k = 0; k < n; k++) out[i + k] = v;
     i += n;
   }
@@ -413,11 +415,11 @@ static bool offlineMark(uint32_t now) { return offline && !demo && now > OFFLINE
 static void drawOfflineMark(uint32_t now) {
   float t = now / 1000.f, k = 0.45f + 0.3f * sinf(t * 2.1f);
   uint16_t c = lgfx::color565(255 * k, 241 * k, 220 * k);
-  int px = 200 + int(2.5f + 2.5f * sinf(t * 1.3f));  // plug drifts 0..5 px, never reaches the socket
-  fb.fillRect(186, 226, px - 186, 2, c);              // cable
-  fb.fillRoundRect(px, 221, 9, 12, 2, c);             // plug
-  fb.fillRect(px + 9, 223, 4, 2, c); fb.fillRect(px + 9, 229, 4, 2, c);  // prongs
-  fb.fillRoundRect(220, 219, 4, 16, 1, c);            // socket
+  int px = DISPLAY_WIDTH - 40 + int(2.5f + 2.5f * sinf(t * 1.3f));  // plug drifts 0..5 px, never reaches the socket
+  fb.fillRect(DISPLAY_WIDTH - 54, DISPLAY_HEIGHT - 14, px - (DISPLAY_WIDTH - 54), 2, c);              // cable
+  fb.fillRoundRect(px, DISPLAY_HEIGHT - 19, 9, 12, 2, c);             // plug
+  fb.fillRect(px + 9, DISPLAY_HEIGHT - 17, 4, 2, c); fb.fillRect(px + 9, DISPLAY_HEIGHT - 11, 4, 2, c);  // prongs
+  fb.fillRoundRect(DISPLAY_WIDTH - 20, DISPLAY_HEIGHT - 21, 4, 16, 1, c);            // socket
 }
 
 // ---------- corner extras ----------
@@ -440,7 +442,7 @@ static void drawOverlay(uint32_t now) {
   if (ovWorking > 0 && !workingMood) {
     for (int i = 0; i < 3; i++) {
       float b = max(0.f, sinf(t * 6 - i * 0.9f));
-      fb.fillCircle(16 + i * 10, 226 - b * 4, 2.5f, rgb(255 * (0.45f + 0.55f * b), 241 * (0.45f + 0.55f * b), 220 * (0.45f + 0.55f * b)));
+      fb.fillCircle(16 + i * 10, DISPLAY_HEIGHT - 14 - b * 4, 2.5f, rgb(255 * (0.45f + 0.55f * b), 241 * (0.45f + 0.55f * b), 220 * (0.45f + 0.55f * b)));
     }
   }
   if (ovWaiting >= 2 || (ovWaiting >= 1 && !alertMood)) {
@@ -450,7 +452,7 @@ static void drawOverlay(uint32_t now) {
   if (ovUnseen > 0 && m != "done") {
     for (int k = 0; k < min(ovUnseen, 2); k++) {
       float s = (k ? 4.f : 6.f) * (0.75f + 0.25f * sinf(t * 4 + k * 2));
-      int x = 224 - k * 13, y = 16 + k * 6;
+      int x = DISPLAY_WIDTH - 16 - k * 13, y = 16 + k * 6;
       uint16_t c = rgb(200, 255, 210);
       fb.fillTriangle(x, y - s, x + s * 0.3f, y, x - s * 0.3f, y, c); fb.fillTriangle(x, y + s, x + s * 0.3f, y, x - s * 0.3f, y, c);
       fb.fillTriangle(x - s, y, x, y - s * 0.3f, x, y + s * 0.3f, c); fb.fillTriangle(x + s, y, x, y - s * 0.3f, x, y + s * 0.3f, c);
@@ -607,8 +609,8 @@ static void progress(const char* what, size_t done, size_t total) {
   if (done && done != total && millis() - last < 150) return;
   last = millis();
   uint16_t cream = lgfx::color565(255, 241, 220);
-  if (!done) { tft.fillScreen(TFT_BLACK); tft.setTextColor(cream); tft.setTextDatum(middle_center); tft.drawString(what, 120, 100); tft.drawRect(30, 125, 180, 14, cream); }
-  if (total) tft.fillRect(32, 127, int(176.f * min(done, total) / total), 10, cream);
+  if (!done) { tft.fillScreen(TFT_BLACK); tft.setTextColor(cream); tft.setTextDatum(middle_center); tft.drawString(what, DISPLAY_WIDTH / 2, DISPLAY_HEIGHT / 2 - 20); tft.drawRect(DISPLAY_WIDTH / 8, DISPLAY_HEIGHT / 2 + 5, DISPLAY_WIDTH * 3 / 4, 14, cream); }
+  if (total) tft.fillRect(DISPLAY_WIDTH / 8 + 2, DISPLAY_HEIGHT / 2 + 7, int(float(DISPLAY_WIDTH * 3 / 4 - 4) * min(done, total) / total), 10, cream);
 }
 static void onInfo() {
   if (!webAuthed()) return web.send(401, "text/plain", "pairing token needed\n");
@@ -690,12 +692,12 @@ void setup() {
   pinMode(PIN_BL, OUTPUT); analogWrite(PIN_BL, BL_DAY);
   tft.init(); tft.setRotation(PRISM_MIRROR ? 4 : 0); tft.fillScreen(TFT_BLACK);
   fb.setColorDepth(16); fb.setPsram(false);
-  if (!fb.createSprite(240, 240)) { fb.setPsram(true); fb.createSprite(240, 240); }
+  if (!fb.createSprite(DISPLAY_WIDTH, DISPLAY_HEIGHT)) { fb.setPsram(true); fb.createSprite(DISPLAY_WIDTH, DISPLAY_HEIGHT); }
   if (!mapArt() || !parseAnim()) {
     A.ok = false;
     Serial.println("err lump art missing or bad (send it: tools/ota.py --art)");
     tft.setTextColor(lgfx::color565(255, 241, 220)); tft.setTextDatum(middle_center);
-    tft.drawString("no drawings yet", 120, 104); tft.drawString("tools/ota.py --art", 120, 124);
+    tft.drawString("no drawings yet", DISPLAY_WIDTH / 2, DISPLAY_HEIGHT / 2 - 16); tft.drawString("tools/ota.py --art", DISPLAY_WIDTH / 2, DISPLAY_HEIGHT / 2 + 4);
     wifiBegin();                                   // still reachable, so the art can be sent
     return;
   }

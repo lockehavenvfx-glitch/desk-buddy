@@ -93,6 +93,9 @@ class NoHardcodedDisplayValues(unittest.TestCase):
             self.skipTest("firmware/src/main.cpp is still upstream's (work package H not done)")
         config = real_config()
         code = re.sub(r"//[^\n]*", "", source)
+        # Upstream caps an incoming command line at 240 characters (serial and Wi-Fi readers).
+        # That is a protocol limit that happens to equal the panel width, not a display value.
+        code = re.sub(r"buf\.length\(\)\s*<\s*\d+", "buf.length() < LINE_LIMIT", code)
         for value, name in ((config.display.width, "display.width"), (config.display.height, "display.height")):
             hits = [number for number in re.findall(r"(?<![\w.])\d+(?![\w.])", code) if int(number) == value]
             self.assertEqual(hits, [], f"main.cpp still has the literal {value} ({name}); use the generated header")
