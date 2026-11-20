@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 from deskbuddy.bridge_main import UPSTREAM_LOGGER, PORT_LOGGER, build, redirect_missing_streams
+from tests.contracts.support import FIXTURE_HERD_YAML
 from deskbuddy.config import HerdConfig, load_app_config, load_herd
 from deskbuddy.contracts import LINK_FAKE, BoardLink, LineCallback, ReadyCallback
 from deskbuddy.fakes import FakeSoundPlayer
@@ -143,7 +144,7 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(data["focus"]["claude_in_front"], False)
 
     def test_herd_line_and_status(self) -> None:
-        herd = dataclasses.replace(load_herd(), enabled=True)
+        herd = dataclasses.replace(load_herd(FIXTURE_HERD_YAML), enabled=True)
         self.start(herd=herd)
         empty = "g " + " ".join(["-"] * len(herd.slots))
         self.assertTrue(wait_until(lambda: empty in self.link.snapshot()), self.link.snapshot())
@@ -166,7 +167,7 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(resent[-1], working)
 
     def test_herd_disabled_sends_no_g_line(self) -> None:
-        self.start(herd=dataclasses.replace(load_herd(), enabled=False))
+        self.start(herd=dataclasses.replace(load_herd(FIXTURE_HERD_YAML), enabled=False))
         hook = {"hook_event_name": "UserPromptSubmit", "session_id": "abcdef123456", "cwd": "C:/x y"}
         self.request("POST", "/hook", json.dumps(hook).encode("utf-8"))
         self.assertTrue(wait_until(lambda: "s working" in self.link.snapshot()))

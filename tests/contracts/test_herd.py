@@ -21,7 +21,7 @@ from deskbuddy.art.lumpbin import blob_length, parse_blob
 from deskbuddy.config import HERD_STATES, config_dir, load_herd
 from deskbuddy.errors import ArtFormatError, ConfigError
 from deskbuddy.fakes import FakeBoard, FakeTransport
-from tests.contracts.support import UPSTREAM_BLOB, real_config, small_config
+from tests.contracts.support import FIXTURE_HERD_YAML, UPSTREAM_BLOB, real_config, small_config
 
 REAL_HERD_YAML = config_dir() / "herd.yaml"
 KEY = 0x0020
@@ -43,7 +43,7 @@ class HerdConfigFile(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory(prefix="db herd ")
         self.addCleanup(self._tmp.cleanup)
         self.folder = Path(self._tmp.name)
-        self.data: Any = yaml.safe_load(REAL_HERD_YAML.read_text(encoding="utf-8"))
+        self.data: Any = yaml.safe_load(FIXTURE_HERD_YAML.read_text(encoding="utf-8"))
 
     def bad(self, mentions: str) -> None:
         path = self.folder / "herd.yaml"
@@ -54,8 +54,8 @@ class HerdConfigFile(unittest.TestCase):
 
     def test_real_file_loads(self) -> None:
         herd = load_herd(REAL_HERD_YAML)
-        self.assertEqual(len(herd.slots), 4)
-        self.assertEqual(herd.min_deer, 2)
+        self.assertGreaterEqual(len(herd.slots), 4)
+        self.assertLessEqual(herd.fill_to, len(herd.slots))
         self.assertEqual(set(herd.animations), set(HERD_STATES))
         self.assertEqual([layer.name for layer in herd.layers], ["back", "middle", "front"])
         scales = [layer.scale for layer in herd.layers]
@@ -162,7 +162,7 @@ class HerdSection(unittest.TestCase):
         with self.assertRaises(ArtFormatError):
             build_herd(12, 1, KEY, [(1, 1)] * 5, [(0, 0, 0)], HERD_STATES, one * 5, [frame])      # layers
         with self.assertRaises(ArtFormatError):
-            build_herd(12, 1, KEY, [(1, 1)], [(0, 0, 0)] * 9, HERD_STATES, one, [frame])          # slots
+            build_herd(12, 1, KEY, [(1, 1)], [(0, 0, 0)] * 13, HERD_STATES, one, [frame])          # slots
         with self.assertRaises(ArtFormatError):
             build_herd(12, 2, KEY, [(1, 1)], [(0, 0, 0)], HERD_STATES, one, [frame])              # min_deer
         with self.assertRaises(ArtFormatError):

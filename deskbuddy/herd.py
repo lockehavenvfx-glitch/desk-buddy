@@ -66,6 +66,7 @@ class HerdReporter:
         self._herd = herd
         self._interval = interval
         self._slots: list[Optional[str]] = [None] * len(herd.slots)   # guarded by buddy.lock
+        self._night = False
         self._waiting: list[str] = []          # sessions with no slot, longest waiting first
         self._last_sent: Optional[str] = None
         self._send_lock = threading.Lock()     # taken before buddy.lock, never after it
@@ -122,6 +123,16 @@ class HerdReporter:
     def line(self) -> str:
         """The full `g ...` line: one token per slot, `-` for an empty one."""
         tokens = [EMPTY_SLOT if entry is None else entry[1] for entry in self._snapshot()]
+        # herd.fill_to: keep at least that many deer on screen. Extra deer belong to no
+        # session; they are quiet (idle), or asleep with everyone else at night.
+        shown = sum(1 for token in tokens if token != EMPTY_SLOT)
+        filler = "night" if self._night else "idle"
+        for index, token in enumerate(tokens):
+            if shown >= self._herd.fill_to:
+                break
+            if token == EMPTY_SLOT:
+                tokens[index] = filler
+                shown += 1
         return " ".join([HERD_COMMAND, *tokens])
 
     def status(self) -> list[HerdEntry]:
@@ -159,6 +170,7 @@ class HerdReporter:
         buddy = self._buddy
         with buddy.lock:
             mood = buddy.mood_locked(now)          # also drops sessions silent for FORGET
+            self._night = mood == "night"
             sessions = buddy.sessions
             self._assign(sessions)
             return [

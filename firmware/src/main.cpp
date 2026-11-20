@@ -307,7 +307,7 @@ static void runDemo(uint32_t now) {
 // one, simply means no herd: the full-frame player is untouched. With at least minDeer slots
 // filled (and not in demo) the herd is drawn instead of the full frame; the player keeps running
 // underneath, so the full-frame view carries on correctly when the herd goes away.
-constexpr int HERD_MAX_LAYERS = 4, HERD_MAX_SLOTS = 8, HERD_MAX_STATES = 8;   // = herdbin.py
+constexpr int HERD_MAX_LAYERS = 4, HERD_MAX_SLOTS = 12, HERD_MAX_STATES = 8;   // = herdbin.py
 struct Herd {
   uint8_t fps = 0, minDeer = 0, nLayers = 0, nSlots = 0, nStates = 0; uint16_t nFrames = 0, key = 0;
   uint8_t slotLayer[HERD_MAX_SLOTS]; int16_t slotX[HERD_MAX_SLOTS], slotY[HERD_MAX_SLOTS];

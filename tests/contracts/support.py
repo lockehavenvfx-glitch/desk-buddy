@@ -16,6 +16,8 @@ REAL_STATES_YAML = REPO / "config" / "states.yaml"
 # A frozen mood mapping that needs only "idle" and "run" animations and uses every effect
 # type. Tests bake against this, so editing config/states.yaml for new art cannot break them.
 FIXTURE_STATES_YAML = REPO / "tests" / "contracts" / "fixtures" / "states.yaml"
+# The same idea for the herd: four slots on three layers, no fill. config/herd.yaml is the owner's to change.
+FIXTURE_HERD_YAML = REPO / "tests" / "contracts" / "fixtures" / "herd.yaml"
 UPSTREAM_BLOB = REPO / "firmware" / "data" / "lump.bin"
 PARTITIONS_CSV = REPO / "firmware" / "partitions_lump.csv"
 

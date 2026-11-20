@@ -118,6 +118,47 @@ class HerdTestBase(unittest.TestCase):
         return line.split()[1:]
 
 
+class FillTo(HerdTestBase):
+    """herd.fill_to keeps a minimum number of deer on screen with quiet extras."""
+
+    def make_filled(self, fill_to: int) -> HerdReporter:
+        import dataclasses
+
+        self.make()
+        reporter = HerdReporter(self.buddy, self.bridge, self.link,
+                                dataclasses.replace(herd_config(4), fill_to=fill_to), 0.5)
+        self.addCleanup(reporter.close)
+        return reporter
+
+    def test_empty_slots_get_quiet_deer_up_to_the_minimum(self) -> None:
+        reporter = self.make_filled(3)
+        self.assertEqual(reporter.line(), "g idle idle idle -")
+        self.buddy.set("aaaaaaaa-1", "working", START)
+        self.assertEqual(reporter.line(), "g working idle idle -")
+        self.buddy.set("bbbbbbbb-2", "alert", START)
+        self.buddy.set("cccccccc-3", "working", START)
+        self.buddy.set("dddddddd-4", "working", START)
+        self.assertEqual(reporter.line(), "g working alert working working")
+
+    def test_filler_keeps_real_deer_in_their_slots(self) -> None:
+        reporter = self.make_filled(4)
+        self.buddy.set("aaaaaaaa-1", "working", START)
+        self.buddy.set("bbbbbbbb-2", "working", START)
+        self.assertEqual(reporter.line(), "g working working idle idle")
+        self.buddy.end("aaaaaaaa-1")
+        self.assertEqual(reporter.line(), "g idle working idle idle")
+        self.assertEqual([entry and entry["session"] for entry in reporter.status()],
+                         [None, "bbbbbbbb", None, None])
+
+    def test_filler_sleeps_at_night(self) -> None:
+        reporter = self.make_filled(2)
+        self.buddy.mood = "night"
+        self.assertEqual(reporter.line(), "g night night - -")
+
+    def test_zero_means_only_real_sessions(self) -> None:
+        self.assertEqual(self.make_filled(0).line(), "g - - - -")
+
+
 class SlotAssignment(HerdTestBase):
     def test_first_free_slot_and_stable(self) -> None:
         reporter = self.make()

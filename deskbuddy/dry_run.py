@@ -152,7 +152,8 @@ class DryRunStack:
     ) -> None:
         self.root = root
         self.config = config if config is not None else load_app_config()
-        self.herd = herd if herd is not None else load_herd()
+        # The scenario is about sessions: filler deer (herd.fill_to) would only blur what each step shows.
+        self.herd = herd if herd is not None else dataclasses.replace(load_herd(), fill_to=0)
         self.paths = RuntimePaths(home=root / "desk buddy home")
         self.config_dir = root / "claude config"
         self.project = root / "my project"

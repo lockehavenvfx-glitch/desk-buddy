@@ -699,6 +699,7 @@ class HerdConfig:
     slots: tuple[HerdSlot, ...]          # in assignment order
     animations: Mapping[str, str]        # HERD_STATES name -> manifest animation name
     source: Path
+    fill_to: int = 0                     # always show at least this many deer; extras are quiet ones with no session
 
     def cell_size(self, layer: int, display: DisplayConfig) -> tuple[int, int]:
         """Pixel size of a layer's cell: the safe box scaled by the layer's scale (at least 1x1)."""
@@ -719,7 +720,7 @@ class HerdConfig:
         return tuple(sorted(range(len(self.slots)), key=lambda index: (self.slots[index].layer, index)))
 
 
-_HERD_MAX_SLOTS = 8       # firmware array size (HERD_MAX_SLOTS)
+_HERD_MAX_SLOTS = 12      # firmware array size (HERD_MAX_SLOTS)
 _HERD_MAX_LAYERS = 4      # firmware array size (HERD_MAX_LAYERS)
 
 
@@ -765,6 +766,7 @@ def load_herd(path: Optional[Path] = None) -> HerdConfig:
         slots=tuple(slots),
         animations={name: states.text(name) for name in HERD_STATES},
         source=source,
+        fill_to=herd.integer("fill_to", 0, len(slots)) if herd.has("fill_to") else 0,
     )
 
 

@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from typing import Optional
 
+from tests.contracts.support import FIXTURE_HERD_YAML
 from deskbuddy.config import HerdConfig, load_herd
 from deskbuddy.dry_run import DryRunStack, Herd
 from tests.contracts.support import wait_until
@@ -22,7 +23,7 @@ SETTLE = 0.3
 
 
 def four_slot_herd() -> HerdConfig:
-    herd = load_herd()
+    herd = load_herd(FIXTURE_HERD_YAML)
     slots = (herd.slots * SLOTS)[:SLOTS]
     return dataclasses.replace(herd, enabled=True, slots=slots, min_deer=min(herd.min_deer, SLOTS))
 

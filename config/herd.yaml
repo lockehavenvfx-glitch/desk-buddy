@@ -10,18 +10,27 @@ herd:
   #   scale:      size of this layer's deer frame relative to the full-size fitted frame
   #   brightness: 0..1, back layers are dimmed so the front reads first
   layers:
-    - {name: back,   scale: 0.40, brightness: 0.55}
-    - {name: middle, scale: 0.50, brightness: 0.78}
-    - {name: front,  scale: 0.62, brightness: 1.00}
+    - {name: back,   scale: 0.34, brightness: 0.50}
+    - {name: middle, scale: 0.42, brightness: 0.75}
+    - {name: front,  scale: 0.52, brightness: 1.00}
   # Where deer stand. A session takes the first free slot and keeps it until it ends, so a
-  # deer never changes place. The number of slots is the most deer shown at once.
+  # deer never changes place. The number of slots is the most deer shown at once (12 at most).
   #   x: centre of the deer's frame, as a fraction of the panel width  (0 = left edge)
   #   y: bottom of the deer's frame, as a fraction of the panel height (1 = bottom edge)
+  # Listed in the order sessions take them: front row first, centre before the sides.
   slots:
-    - {layer: front,  x: 0.28, y: 1.00}
-    - {layer: front,  x: 0.68, y: 1.00}
-    - {layer: middle, x: 0.62, y: 0.64}
-    - {layer: back,   x: 0.30, y: 0.50}
+    - {layer: front,  x: 0.47, y: 1.00}
+    - {layer: front,  x: 0.17, y: 1.00}
+    - {layer: front,  x: 0.77, y: 1.00}
+    - {layer: middle, x: 0.56, y: 0.70}
+    - {layer: middle, x: 0.27, y: 0.70}
+    - {layer: middle, x: 0.85, y: 0.70}
+    - {layer: back,   x: 0.48, y: 0.42}
+    - {layer: back,   x: 0.18, y: 0.42}
+    - {layer: back,   x: 0.78, y: 0.42}
+  # Always show at least this many deer. Slots with no session get a quiet deer (it plays the
+  # `idle` state below). 0 = only real sessions have deer.
+  fill_to: 9
   # Which animation (from the art manifest) each per-deer state plays.
   #   idle     session exists, nothing happening      working  session is busy
   #   alert    session needs you                      done     session just finished
