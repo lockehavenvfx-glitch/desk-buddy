@@ -9,31 +9,25 @@ cd D:\repos\desk-buddy
 
 ## Status
 
-> **For the main session to fill in.** Which steps below have been run on the real board, and
-> with what result. Until a line here says otherwise, treat a step as not yet tried on hardware.
+Checked on the real board on 2026-11-20 (COM3, CH343 bridge, through a USB-A to USB-C adapter):
 
-| Step | Run on the real board? | Result / date |
+| Step | Run on the real board? | Result |
 |---|---|---|
-| Bake deer art | n/a (PC only) | |
-| Flash (firmware + art) | not yet confirmed | |
-| Flash `--art-only` | not yet confirmed | |
-| Flash `--restore` (factory image) | not yet confirmed | |
-| Orientation calibration | not yet confirmed | |
-| Bridge as a scheduled task | not yet confirmed | |
-| Hooks driving the board from Claude Code | not yet confirmed | |
-| Wi-Fi setup | not yet confirmed | |
-| OTA update over Wi-Fi | not yet confirmed | |
-| Sounds (winsound) | not yet confirmed | |
+| Bake deer art | n/a (PC only) | 4 cycles, 2.78 MB of 12 MB, 64 colours |
+| Factory image backup | yes | `backups\factory_16MB_COM3_20261120.bin`, read once, not compared against a second read |
+| Flash (firmware + art) | yes | plain upload at 921600 worked first try; no BOOT button, no `--paced` |
+| Flash `--art-only` | yes | 2.78 MB in about 7 s |
+| Flash `--restore` (factory image) | no | |
+| Orientation calibration | yes | the default (upstream's setting) reads correctly; the safe-area inset is still an estimate |
+| Bridge as a scheduled task | yes, started by hand | connects over USB; start at logon and restart-on-failure not yet observed |
+| Hooks driving the board from Claude Code | yes | idle, working, alert, done followed on the board; real sessions drive it |
+| Status line | command checked by hand | not yet seen inside a Claude Code session |
+| Wi-Fi setup | no | |
+| OTA update over Wi-Fi | no | |
+| Sounds (winsound) | no | installed muted (`"enabled": false` in `sounds.json`) |
 
-What *has* been exercised with no board: the whole bridge stack against a fake board
-(`python -m deskbuddy.dry_run`, and `tests\port\test_end_to_end.py`), and upstream's own
-bridge tests.
-
-Known problem at the time of writing (2026-11-20): `deskbuddy.hook_client` closes its socket
-after reading only the first 64 bytes of the bridge's reply. Windows then resets the
-connection, and when that happens before upstream's handler has finished its (empty) reply
-write, the bridge drops that hook event. Measured: 33 of 200 events lost. The dry run and the
-end-to-end test fail intermittently until it is fixed.
+The bridge stack is also exercised with no board by `python -m deskbuddy.dry_run`,
+`tests\port\test_end_to_end.py`, and upstream's own bridge tests.
 
 ## 1. Prerequisites
 
