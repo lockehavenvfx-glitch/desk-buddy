@@ -14,19 +14,27 @@
 name: deer
 body_tint: false      # deer colours are baked as rendered; the firmware's Lump recolour is off
 
-animations:
-  - name: idle        # 60 frames, 720x720, delivered 2026-11-20
+animations:          # second pass, delivered 2026-11-20: 720x720 RGBA, authored at 30 fps
+  - name: idle        # 60 frames
     source_dir: idle
+    fps: 30
+    loop: true
+  - name: needs_you   # 60 frames: head turned to the lens, two small nods
+    source_dir: needs_you
+    fps: 30
     loop: true
   - name: run         # 24 frames
     source_dir: run
+    fps: 30
     loop: true
-  - name: done        # 30 frames
+  - name: done        # 30 frames: head-down antler toss
     source_dir: done
+    fps: 30
     loop: true
-  - name: sleep       # 60 frames
+  - name: sleep       # 60 frames, almost still
     source_dir: sleep
+    fps: 30
     loop: true
 
 # Not yet created (a placeholder stands in, see config/states.yaml):
-#   needs_you  (moods alert and waiting)
+#   meeting, letter   (only used with a calendar or Slack configured)

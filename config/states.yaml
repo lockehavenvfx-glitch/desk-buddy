@@ -27,17 +27,14 @@ moods:
   awake:
     animation: idle
 
-  # TODO(deer art): needs_you has no cycle yet. Idle with an amber pulse stands in.
+  # needs_you: the deer looks straight at you and nods.
   alert:
-    animation: idle
-    effect: {type: pulse_border, color: "#FFB547", period_frames: 24, width: 6}
-    placeholder: true
-  # TODO(deer art): same placeholder, pulsing faster once you have been kept waiting.
+    animation: needs_you
+  # Same cycle once you have been kept waiting 45 s, with an amber pulse added for urgency.
   waiting:
-    animation: idle
+    animation: needs_you
     base: alert
     effect: {type: pulse_border, color: "#FFB547", period_frames: 12, width: 8}
-    placeholder: true
   done:
     animation: done
   night:
