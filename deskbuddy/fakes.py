@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from deskbuddy.config import REQUIRED_MOODS
+from deskbuddy.config import HERD_STATES, REQUIRED_MOODS
 from deskbuddy.contracts import (
     BOARD_RESYNC,
     BOARD_TAP,
@@ -128,7 +128,8 @@ class FakeBoard:
     would provide (the deer blob has all ten moods and no events).
     """
 
-    def __init__(self, moods: Sequence[str] = REQUIRED_MOODS, events: Sequence[str] = ()) -> None:
+    def __init__(self, moods: Sequence[str] = REQUIRED_MOODS, events: Sequence[str] = (),
+                 herd_slots: int = 0) -> None:
         self.moods = tuple(moods)
         self.events = tuple(events)
         self.mood = self.moods[0]
@@ -138,6 +139,8 @@ class FakeBoard:
         self.clock: Optional[int] = None
         self.offline = True
         self.played: list[str] = []
+        # Per-slot herd state from the "g" command; herd_slots 0 means art without a herd section.
+        self.herd: tuple[Optional[str], ...] = (None,) * herd_slots
 
     def boot_banner(self) -> str:
         return f"desk-buddy lump ready: {len(self.moods)} moods, {len(self.moods)} sequences, 1 frames"
@@ -149,6 +152,19 @@ class FakeBoard:
     def _status(self) -> str:
         mode = "offline" if self.offline else "direct"
         return f"ok mode={mode} target={self.mood} playing={self.mood}(loop) fps=0.0 frames=1 seqs={len(self.moods)}"
+
+    def _herd(self, argument: str) -> str:
+        if not self.herd:
+            return "err no herd art"
+        tokens = [] if argument in ("", "off") else argument.split()
+        if len(tokens) > len(self.herd):
+            return "err too many deer"
+        if any(token != "-" and token not in HERD_STATES for token in tokens):
+            return "err unknown herd state"
+        states: list[Optional[str]] = [None if token == "-" else token for token in tokens]
+        states += [None] * (len(self.herd) - len(states))
+        self.herd = tuple(states)
+        return f"ok herd n={sum(1 for state in states if state is not None)}"
 
     def handle(self, line: str) -> list[str]:
         text = line.strip()
@@ -194,6 +210,8 @@ class FakeBoard:
         if command == "p":
             self.prep = argument not in ("", "0")
             return replies + [f"ok prep={1 if self.prep else 0}"]
+        if command == "g":
+            return replies + [self._herd(argument)]
         if command == "?":
             return replies + [self._status()]
         return replies + ["err unknown command"]

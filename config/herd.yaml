@@ -1,0 +1,34 @@
+# The herd: one deer per Claude Code session, each playing its own session's state, on depth
+# layers. With fewer than `min_deer` sessions the cube shows the single full-size deer as before.
+#
+# All positions and sizes are fractions, so nothing here depends on the panel's pixel size.
+
+herd:
+  enabled: true
+  min_deer: 2            # show the herd when at least this many sessions exist
+  # Depth layers, back to front (drawn in this order, so later ones overlap earlier ones).
+  #   scale:      size of this layer's deer frame relative to the full-size fitted frame
+  #   brightness: 0..1, back layers are dimmed so the front reads first
+  layers:
+    - {name: back,   scale: 0.40, brightness: 0.55}
+    - {name: middle, scale: 0.50, brightness: 0.78}
+    - {name: front,  scale: 0.62, brightness: 1.00}
+  # Where deer stand. A session takes the first free slot and keeps it until it ends, so a
+  # deer never changes place. The number of slots is the most deer shown at once.
+  #   x: centre of the deer's frame, as a fraction of the panel width  (0 = left edge)
+  #   y: bottom of the deer's frame, as a fraction of the panel height (1 = bottom edge)
+  slots:
+    - {layer: front,  x: 0.30, y: 1.00}
+    - {layer: front,  x: 0.72, y: 1.00}
+    - {layer: middle, x: 0.52, y: 0.74}
+    - {layer: back,   x: 0.28, y: 0.52}
+  # Which animation (from the art manifest) each per-deer state plays.
+  #   idle     session exists, nothing happening      working  session is busy
+  #   alert    session needs you                      done     session just finished
+  #   night    00:00-08:00 and quiet: the whole herd sleeps
+  states:
+    idle: idle
+    working: run
+    alert: needs_you
+    done: done
+    night: sleep

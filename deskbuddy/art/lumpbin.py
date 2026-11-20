@@ -32,6 +32,7 @@ __all__ = [
     "decode_frame",
     "build_blob",
     "parse_blob",
+    "blob_length",
     "frame_offsets",
     "tint_would_recolour",
 ]
@@ -245,6 +246,20 @@ def frame_offsets(data: bytes) -> tuple[int, ...]:
         raise ArtFormatError("blob ends inside the frame offset table")
     relative = struct.unpack(f"<{frame_count}I", data[offsets_start:table_end])
     return tuple(table_end + int(offset) for offset in relative)
+
+
+def blob_length(data: bytes, pixel_count: int) -> int:
+    """Number of bytes the LUMP blob at the start of `data` occupies; more may follow it.
+
+    The art partition can hold a second section after the blob (the herd sprites, see
+    deskbuddy.art.herdbin). The format has no length field, so the end is found the way the
+    firmware finds it: where the last frame's runs stop.
+    """
+    starts = frame_offsets(data)
+    if not starts:
+        raise ArtFormatError("blob has no frames")
+    _, used = decode_frame(data, max(starts), pixel_count)
+    return max(starts) + used
 
 
 def parse_blob(data: bytes, pixel_count: int) -> BlobInfo:

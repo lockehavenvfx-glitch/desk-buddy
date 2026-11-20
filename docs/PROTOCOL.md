@@ -225,3 +225,51 @@ The link to the board: USB if a board is found, else Wi-Fi if `config.json` has 
 for a USB board every 5 s and switches to it. The environment variable `DESKBUDDY_PORT` forces
 one port or `socket://host:port` URL. **Port:** `device.serial.port` in `config/display.yaml`
 does the same job and `DESKBUDDY_PORT`, when set, overrides it.
+
+## 8. The herd (port only)
+
+**Port:** not in upstream. One deer per Claude Code session, each showing its own session's
+state, on depth layers. Configured in `config/herd.yaml`; sprites are a `HERD` v1 section stored
+after the art blob (layout in `deskbuddy/art/herdbin.py`). Upstream firmware ignores the section;
+upstream's bridge is not modified.
+
+### Board command
+
+| Command | Meaning | Reply |
+|---|---|---|
+| `g <t0> <t1> ...` | Set every slot at once. Each token is a per-deer state (`idle working alert done night`) or `-` for an empty slot. Slots not named are emptied. | `ok herd n=<deer count>` |
+| `g` or `g off` | Empty every slot. | `ok herd n=0` |
+| more tokens than slots | nothing changes | `err too many deer` |
+| an unknown state name | nothing changes | `err unknown herd state` |
+| art has no herd section | | `err no herd art` |
+
+`g` counts as hearing from the bridge, like every command.
+
+### What the board shows
+
+- With at least `minDeer` (from the herd section; `herd.min_deer` in YAML) slots filled, the
+  board draws the herd: background colour, then each filled slot back to front, each deer
+  looping its own state's animation from the tick its state last changed. A state change cuts.
+- With fewer, it shows the single full-frame mood exactly as before (`s`, transitions,
+  escalation, everything in section 3).
+- The corner counters (`o`) are drawn over either view. The offline mark too.
+- Going offline (no bridge for 60 s) empties every slot.
+- `e` events and the body colour `c` do not apply to the herd view.
+
+### What the bridge sends
+
+The launcher (`deskbuddy.bridge_main`) runs a herd reporter beside upstream's `Buddy`:
+
+- Each session keeps the first free slot from when it is first seen until it is removed
+  (`SessionEnd`, or silent for 6 h). A session that arrives when every slot is taken has no
+  deer; it is still counted in `o`. `app:` sessions (Chat/Cowork) are not given deer.
+- A session's deer state: `night` for every deer when the merged mood is `night`; otherwise
+  `alert` if the session's effective state is alert; `working` if working; `done` for the
+  celebration time after it finished (8 s); otherwise `idle` (including snoozed, stale and
+  finished-and-unseen sessions).
+- `g ...` is sent when the line would differ from the last one sent, checked after every hook
+  and at least twice a second, and again whenever the bridge resends everything (`resync`,
+  boot banner, reconnect).
+- `s`, `c`, `o`, `p`, `h` are sent exactly as before.
+- `GET /status` gains a `herd` array (one entry per slot: `null` or `{session, state}` with the
+  session id cut to 8 characters). Nothing else in the HTTP interface changes.

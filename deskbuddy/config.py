@@ -35,6 +35,11 @@ __all__ = [
     "AnimationSpec",
     "ArtManifest",
     "Partition",
+    "HERD_STATES",
+    "HerdLayer",
+    "HerdSlot",
+    "HerdConfig",
+    "load_herd",
     "repo_root",
     "config_dir",
     "parse_colour",
@@ -663,6 +668,103 @@ def load_art_manifest(path: Path, display: DisplayConfig) -> ArtManifest:
         body_tint=top.boolean("body_tint") if top.has("body_tint") else False,
         animations=tuple(animations),
         source=path,
+    )
+
+
+# ---------------------------------------------------------------- herd.yaml
+
+# Per-deer state names: protocol between bridge and firmware (the "g" command), fixed order.
+HERD_STATES: tuple[str, ...] = ("idle", "working", "alert", "done", "night")
+
+
+@dataclass(frozen=True)
+class HerdLayer:
+    name: str
+    scale: float          # of the full-size fitted frame, 0 < scale <= 1
+    brightness: float     # 0 < brightness <= 1
+
+
+@dataclass(frozen=True)
+class HerdSlot:
+    layer: int            # index into HerdConfig.layers
+    x: float              # centre of the deer's cell, fraction of panel width
+    y: float              # bottom of the deer's cell, fraction of panel height
+
+
+@dataclass(frozen=True)
+class HerdConfig:
+    enabled: bool
+    min_deer: int
+    layers: tuple[HerdLayer, ...]        # back to front
+    slots: tuple[HerdSlot, ...]          # in assignment order
+    animations: Mapping[str, str]        # HERD_STATES name -> manifest animation name
+    source: Path
+
+    def cell_size(self, layer: int, display: DisplayConfig) -> tuple[int, int]:
+        """Pixel size of a layer's cell: the safe box scaled by the layer's scale (at least 1x1)."""
+        left, top, right, bottom = display.safe_box
+        scale = self.layers[layer].scale
+        return (max(1, round((right - left) * scale)), max(1, round((bottom - top) * scale)))
+
+    def cell_origin(self, slot: int, display: DisplayConfig) -> tuple[int, int]:
+        """Top-left panel pixel of a slot's cell. May be negative or beyond the panel: the
+        compositor clips."""
+        spec = self.slots[slot]
+        width, height = self.cell_size(spec.layer, display)
+        return (round(spec.x * display.width - width / 2), round(spec.y * display.height) - height)
+
+    @property
+    def draw_order(self) -> tuple[int, ...]:
+        """Slot indices back to front (by layer, then slot index)."""
+        return tuple(sorted(range(len(self.slots)), key=lambda index: (self.slots[index].layer, index)))
+
+
+_HERD_MAX_SLOTS = 8       # firmware array size (HERD_MAX_SLOTS)
+_HERD_MAX_LAYERS = 4      # firmware array size (HERD_MAX_LAYERS)
+
+
+def load_herd(path: Optional[Path] = None) -> HerdConfig:
+    """Read and validate herd.yaml (default: config_dir()/herd.yaml)."""
+    source = path if path is not None else config_dir() / "herd.yaml"
+    herd = _Section(_load_yaml(source), source, "").section("herd")
+    layers: list[HerdLayer] = []
+    for index, entry in enumerate(herd.items("layers")):
+        item = _Section(entry, source, f"herd.layers[{index}]")
+        scale, brightness = item.number("scale"), item.number("brightness")
+        if not 0 < scale <= 1:
+            raise item.fail("scale", f"must be above 0 and at most 1, got {scale}")
+        if not 0 < brightness <= 1:
+            raise item.fail("brightness", f"must be above 0 and at most 1, got {brightness}")
+        name = item.text("name")
+        if any(layer.name == name for layer in layers):
+            raise item.fail("name", f"{name!r} is used twice")
+        layers.append(HerdLayer(name=name, scale=scale, brightness=brightness))
+    if not 1 <= len(layers) <= _HERD_MAX_LAYERS:
+        raise herd.fail("layers", f"must list 1 to {_HERD_MAX_LAYERS} layers, got {len(layers)}")
+    names = [layer.name for layer in layers]
+    slots: list[HerdSlot] = []
+    for index, entry in enumerate(herd.items("slots")):
+        item = _Section(entry, source, f"herd.slots[{index}]")
+        layer_name = item.text("layer")
+        if layer_name not in names:
+            raise item.fail("layer", f"is {layer_name!r}; layers are {', '.join(names)}")
+        slots.append(HerdSlot(layer=names.index(layer_name), x=item.number("x"), y=item.number("y")))
+    if not 1 <= len(slots) <= _HERD_MAX_SLOTS:
+        raise herd.fail("slots", f"must list 1 to {_HERD_MAX_SLOTS} slots, got {len(slots)}")
+    states = herd.section("states")
+    missing = [name for name in HERD_STATES if not states.has(name)]
+    extra = [name for name in states.keys() if name not in HERD_STATES]
+    if missing or extra:
+        raise herd.fail("states", f"must map exactly {', '.join(HERD_STATES)}"
+                        + (f"; missing {', '.join(missing)}" if missing else "")
+                        + (f"; unknown {', '.join(extra)}" if extra else ""))
+    return HerdConfig(
+        enabled=herd.boolean("enabled"),
+        min_deer=herd.integer("min_deer", 1, len(slots)),
+        layers=tuple(layers),
+        slots=tuple(slots),
+        animations={name: states.text(name) for name in HERD_STATES},
+        source=source,
     )
 
 
