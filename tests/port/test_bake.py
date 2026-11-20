@@ -19,7 +19,7 @@ from deskbuddy.art.preview import write_contact_sheet, write_loop_gif
 from deskbuddy.config import EffectSpec, load_art_manifest, load_states
 from deskbuddy.contracts import ArtBaker
 from tests.contracts.support import (
-    REAL_STATES_YAML,
+    FIXTURE_STATES_YAML,
     SMALL,
     UPSTREAM_BLOB,
     small_config,
@@ -55,7 +55,7 @@ class _TempCase(unittest.TestCase):
         path = write_manifest(self.root, [{"name": "idle", "source_dir": "idle"}, {"name": "run", "source_dir": "run"}])
         manifest = load_art_manifest(path, self.display)
         output = self.root / "out" / "blob.bin"
-        PngArtBaker().bake(manifest, load_states(REAL_STATES_YAML), self.config, output, 10_000_000)
+        PngArtBaker().bake(manifest, load_states(FIXTURE_STATES_YAML), self.config, output, 10_000_000)
         return output.read_bytes()
 
 
@@ -247,7 +247,7 @@ class BakeCliTests(_TempCase):
     def run_cli(self, *args: str) -> tuple[int, str, str]:
         config_dir = self.root / "config dir"
         write_display_yaml(config_dir, SMALL)
-        shutil.copy(REAL_STATES_YAML, config_dir / "states.yaml")
+        shutil.copy(FIXTURE_STATES_YAML, config_dir / "states.yaml")
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ, {"DESKBUDDY_CONFIG_DIR": str(config_dir)}), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

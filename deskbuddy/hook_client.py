@@ -80,6 +80,13 @@ def post(url: str, body: bytes, timeout: float = TIMEOUT_SECONDS) -> bool:
             conn.settimeout(max(deadline - time.monotonic(), 0.01))
             conn.sendall(request)
             reply = conn.recv(64)
+            # Read to the end before closing. Closing with reply bytes still unread makes
+            # Windows reset the connection; the bridge answers before it processes the
+            # hook, so a reset arriving mid-reply made it drop the event (33 of 200 lost).
+            while reply:
+                conn.settimeout(max(deadline - time.monotonic(), 0.01))
+                if not conn.recv(1024):          # not-display: socket read size
+                    break
     except (OSError, ValueError, UnicodeError):
         return False
     parts = reply.split(b" ", 2)
