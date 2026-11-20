@@ -121,7 +121,7 @@ def _resample_filter(name: str) -> int:
         raise ArtError(f"art.resample {name!r} is not one of {', '.join(filters)}") from None
 
 
-def _fit(path: Path, display: DisplayConfig, art: ArtConfig) -> Frame:
+def _fit(path: Path, display: DisplayConfig, art: ArtConfig, offset: tuple[float, float] = (0.0, 0.0)) -> Frame:
     """One source PNG as a full-panel RGB frame, per the contract's geometry rules."""
     import numpy as np
 
@@ -147,7 +147,9 @@ def _fit(path: Path, display: DisplayConfig, art: ArtConfig) -> Frame:
         crop_x, crop_y = (size[0] - box_w) // 2, (size[1] - box_h) // 2
         fitted = fitted.crop((crop_x, crop_y, crop_x + box_w, crop_y + box_h))
     panel = pil.new("RGB", (display.width, display.height), display.background)
-    panel.paste(fitted, (left + (box_w - fitted.width) // 2, top + (box_h - fitted.height) // 2))
+    # The manifest's per-animation offset is in source pixels; scale it like the art itself.
+    shift_x, shift_y = round(offset[0] * scale), round(offset[1] * scale)
+    panel.paste(fitted, (left + (box_w - fitted.width) // 2 + shift_x, top + (box_h - fitted.height) // 2 + shift_y))
     frame = np.array(panel, dtype=np.uint8)
     near_black = np.maximum.reduce(frame, axis=2) <= art.black_threshold
     frame[near_black] = np.array(display.background, dtype=np.uint8)
@@ -258,7 +260,7 @@ class PngArtBaker:
         sources: dict[str, list[Frame]] = {}
         for name in states.animations_used:
             spec = manifest.animation(name)
-            sources[name] = [_fit(path, display, art) for path in _png_paths(spec)]
+            sources[name] = [_fit(path, display, art, spec.offset) for path in _png_paths(spec)]
             log.debug("read %d frames for %s from %s", len(sources[name]), name, spec.source_dir)
 
         unique: list[Frame] = []

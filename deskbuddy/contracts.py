@@ -414,6 +414,9 @@ class ArtBaker(Protocol):
       folder if it is missing or has no PNG;
     - composite transparency over display.background, fit into display.safe_box per art.fit,
       pad to the full panel with display.background, snap near-black to the background;
+      an animation's manifest `offset` (source pixels) moves the fitted frame by
+      round(offset * fit scale) panel pixels; shifted art may enter the safe-area margin
+      and is clipped at the panel edge;
       "near-black" is max(r, g, b) <= art.black_threshold, tested on the fitted frame;
     - resample each animation from its own fps to display.fps so a loop keeps its real-time
       duration: ticks = max(1, round(source_frames * display.fps / source_fps)), and tick t

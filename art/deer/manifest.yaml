@@ -30,6 +30,7 @@ animations:          # second pass, delivered 2026-11-20: 720x720 RGBA, authored
   - name: done        # 30 frames: head-down antler toss
     source_dir: done
     fps: 30
+    offset: [63, 0]     # source px: lines its standing pose up with idle (measured, 99% overlap)
     loop: true
   - name: sleep       # 60 frames, almost still
     source_dir: sleep

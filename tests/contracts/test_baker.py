@@ -199,6 +199,32 @@ class ArtBakerContract:
             self.assertNotEqual(self.pixel(frame, x, y), background, (x, y))
         self.assertEqual(self.pixel(frame, left - 1, top), background)
 
+    def test_manifest_offset_moves_the_art(self: Any) -> None:
+        # 40x32 source, contain scale 0.375: an offset of [8, -8] source pixels is 3 right, 3 up.
+        display = self.config.display
+        background = rgb565_to_rgb(rgb565(*display.background))
+
+        def red_box(offset: Optional[list[float]]) -> tuple[int, int, int, int]:
+            write_png_sequence(self.root / "idle", (RED,))
+            write_png_sequence(self.root / "run", (YELLOW,))
+            idle: dict[str, Any] = {"name": "idle", "source_dir": "idle"}
+            if offset is not None:
+                idle["offset"] = offset
+            path = write_manifest(self.root, [idle, {"name": "run", "source_dir": "run"}])
+            info = self.bake(load_art_manifest(path, display)).blob
+            frame = self.frame(info.loop_for("idle").frame_indices[0])
+            hits = [(x, y) for y in range(display.height) for x in range(display.width)
+                    if self.pixel(frame, x, y) != background]
+            xs, ys = [x for x, _ in hits], [y for _, y in hits]
+            return (min(xs), min(ys), max(xs), max(ys))
+
+        plain = red_box(None)
+        moved = red_box([8, -8])
+        self.assertEqual(moved[0], plain[0] + 3)
+        self.assertEqual(moved[2], min(plain[2] + 3, display.width - 1))
+        self.assertEqual(moved[1], max(plain[1] - 3, 0))
+        self.assertEqual(red_box([0, 0]), plain)
+
     def test_transparency_shows_the_background(self: Any) -> None:
         info = self.bake(self.sources(idle=(CLEAR,))).blob
         frame = self.frame(info.loop_for("idle").frame_indices[0])

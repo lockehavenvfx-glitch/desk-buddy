@@ -227,6 +227,19 @@ class ManifestAndPartitions(unittest.TestCase):
         self.assertTrue(manifest.animation("run").source_dir.is_absolute())
         self.assertEqual(manifest.animation("run").source_dir.name, "run frames")
 
+    def test_manifest_offset(self) -> None:
+        path = write_manifest(self.folder, [
+            {"name": "idle", "source_dir": "idle"},
+            {"name": "done", "source_dir": "done", "offset": [85, -2.5]},
+        ])
+        manifest = load_art_manifest(path, self.display)
+        self.assertEqual(manifest.animation("idle").offset, (0.0, 0.0))
+        self.assertEqual(manifest.animation("done").offset, (85.0, -2.5))
+        for bad in ([1], [1, 2, 3], "right", [True, 0], ["a", 0]):
+            with self.assertRaises(ConfigError):
+                load_art_manifest(write_manifest(self.folder, [{"name": "a", "source_dir": "a", "offset": bad}]),
+                                  self.display)
+
     def test_manifest_rejects_duplicates_and_empty(self) -> None:
         with self.assertRaises(ConfigError):
             load_art_manifest(write_manifest(self.folder, [{"name": "a", "source_dir": "a"}] * 2), self.display)

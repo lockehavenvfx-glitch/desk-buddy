@@ -271,6 +271,10 @@ class AnimationSpec:
     source_dir: Path      # absolute
     fps: float            # rate the PNG sequence was rendered at
     loop: bool
+    offset: tuple[float, float] = (0.0, 0.0)
+    # (x, y) shift in source pixels, right and down positive, applied when the frame is placed
+    # on the panel. Lines cycles up with each other when they were framed differently. Shifted
+    # art may enter the safe-area margin and is clipped at the panel edge.
 
 
 @dataclass(frozen=True)
@@ -618,6 +622,15 @@ def load_states(path: Optional[Path] = None) -> StatesConfig:
 
 # ---------------------------------------------------------------- art manifest
 
+def _offset(item: _Section) -> tuple[float, float]:
+    if not item.has("offset") or item.raw("offset") is None:
+        return (0.0, 0.0)
+    values = item.items("offset")
+    if len(values) != 2 or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in values):
+        raise item.fail("offset", f"must be two numbers [x, y] in source pixels, got {values!r}")
+    return (float(values[0]), float(values[1]))
+
+
 def load_art_manifest(path: Path, display: DisplayConfig) -> ArtManifest:
     """Read art/<set>/manifest.yaml. An animation without `fps` takes the display's fps.
 
@@ -640,6 +653,7 @@ def load_art_manifest(path: Path, display: DisplayConfig) -> ArtManifest:
                 source_dir=folder if folder.is_absolute() else (path.parent / folder).resolve(),
                 fps=item.number("fps", 0.1) if item.has("fps") and item.raw("fps") is not None else float(display.fps),
                 loop=item.boolean("loop") if item.has("loop") else True,
+                offset=_offset(item),
             )
         )
     if not animations:
