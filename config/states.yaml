@@ -38,17 +38,11 @@ moods:
     base: alert
     effect: {type: pulse_border, color: "#FFB547", period_frames: 12, width: 8}
     placeholder: true
-  # TODO(deer art): done has no cycle yet. Run with a brightness pulse stands in.
   done:
-    animation: run
-    effect: {type: brighten_pulse, period_frames: 12, gain: 1.35}
-    placeholder: true
-  # TODO(deer art): a sleeping cycle would be nicer. Dimmed idle stands in.
+    animation: done
   night:
-    animation: idle
+    animation: sleep
     base: idle
-    effect: {type: dim, factor: 0.35}
-    placeholder: true
   # Only reached with calendar / Slack configured.
   meeting:
     animation: idle

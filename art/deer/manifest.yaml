@@ -6,22 +6,27 @@
 # fps:        the rate the sequence was rendered at. Leave out to use display.fps.
 # loop:       true for cycles.
 #
-# To add a cycle: render it into a new folder here, add an entry below, point a mood at it
-# in config/states.yaml (and delete that mood's `effect` and `placeholder` lines), then run
+# To add a cycle: render it into a new folder here (see docs/DEER_FRAMES_PROMPT.txt), add an
+# entry below, point a mood at it in config/states.yaml (and delete that mood's `effect` and
+# `placeholder` lines), then run
 #   python -m deskbuddy.art.bake
 
 name: deer
 body_tint: false      # deer colours are baked as rendered; the firmware's Lump recolour is off
 
 animations:
-  - name: idle
+  - name: idle        # 60 frames, 720x720, delivered 2026-11-20
     source_dir: idle
     loop: true
-  - name: run
+  - name: run         # 24 frames
     source_dir: run
     loop: true
+  - name: done        # 30 frames
+    source_dir: done
+    loop: true
+  - name: sleep       # 60 frames
+    source_dir: sleep
+    loop: true
 
-# Not yet created (placeholders stand in, see config/states.yaml):
+# Not yet created (a placeholder stands in, see config/states.yaml):
 #   needs_you  (moods alert and waiting)
-#   done
-#   night / sleeping

@@ -18,6 +18,7 @@ from deskbuddy.config import (
 )
 from deskbuddy.errors import ConfigError
 from tests.contracts.support import (
+    FIXTURE_STATES_YAML,
     PARTITIONS_CSV,
     REAL_STATES_YAML,
     real_config,
@@ -54,11 +55,24 @@ class RealFiles(unittest.TestCase):
         states = load_states(REAL_STATES_YAML)
         self.assertEqual(states.mood("idle").animation, "idle")
         self.assertEqual(states.mood("working").animation, "run")
-        self.assertIn("alert", states.placeholders)
-        self.assertIn("done", states.placeholders)
         self.assertNotIn("idle", states.placeholders)
         self.assertNotIn("working", states.placeholders)
+        self.assertLessEqual({"idle", "run"}, set(states.animations_used))
+
+    def test_states_yaml_only_uses_animations_the_active_art_has(self) -> None:
+        config = real_config()
+        if config.art.active == "lump":
+            self.skipTest("the upstream blob is not baked from a manifest")
+        manifest = load_art_manifest(REAL_STATES_YAML.parents[1] / "art" / config.art.active / "manifest.yaml",
+                                     config.display)
+        known = {animation.name for animation in manifest.animations}
+        self.assertLessEqual(set(load_states(REAL_STATES_YAML).animations_used), known)
+
+    def test_fixture_mapping_is_the_placeholder_set(self) -> None:
+        states = load_states(FIXTURE_STATES_YAML)
         self.assertEqual(set(states.animations_used), {"idle", "run"})
+        self.assertIn("alert", states.placeholders)
+        self.assertIn("done", states.placeholders)
 
     def test_bridge_url(self) -> None:
         bridge = real_config().bridge
@@ -164,7 +178,7 @@ class StatesValidation(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory(prefix="db states ")
         self.addCleanup(self._tmp.cleanup)
         self.path = Path(self._tmp.name) / "states.yaml"
-        self.data = yaml.safe_load(REAL_STATES_YAML.read_text(encoding="utf-8"))
+        self.data = yaml.safe_load(FIXTURE_STATES_YAML.read_text(encoding="utf-8"))
 
     def load_bad(self, mentions: str) -> None:
         self.path.write_text(yaml.safe_dump(self.data), encoding="utf-8")

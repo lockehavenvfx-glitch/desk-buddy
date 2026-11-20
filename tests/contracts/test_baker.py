@@ -20,7 +20,7 @@ from deskbuddy.config import (
 from deskbuddy.contracts import ArtBaker, BakeReport, SequenceKind
 from deskbuddy.errors import ArtBudgetExceeded, ArtError
 from deskbuddy.art.lumpbin import decode_frame, frame_offsets, parse_blob, rgb565, rgb565_to_rgb
-from tests.contracts.support import REAL_STATES_YAML, small_config, write_manifest, write_png_sequence
+from tests.contracts.support import FIXTURE_STATES_YAML, small_config, write_manifest, write_png_sequence
 
 RED = (220, 30, 30, 255)
 GREEN = (30, 200, 60, 255)
@@ -43,7 +43,7 @@ class ArtBakerContract:
         self.root = Path(self._tmp.name) / "art set"
         self.root.mkdir()
         self.config = small_config(self.root / "cfg")
-        self.states = load_states(REAL_STATES_YAML)
+        self.states = load_states(FIXTURE_STATES_YAML)
         self.output = self.root / "out dir" / "deer.bin"
         self.baker = self.make_baker()
 

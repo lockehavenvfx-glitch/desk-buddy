@@ -13,6 +13,9 @@ from deskbuddy.config import AppConfig, config_dir, load_app_config, repo_root
 REPO = repo_root()
 REAL_DISPLAY_YAML = REPO / "config" / "display.yaml"
 REAL_STATES_YAML = REPO / "config" / "states.yaml"
+# A frozen mood mapping that needs only "idle" and "run" animations and uses every effect
+# type. Tests bake against this, so editing config/states.yaml for new art cannot break them.
+FIXTURE_STATES_YAML = REPO / "tests" / "contracts" / "fixtures" / "states.yaml"
 UPSTREAM_BLOB = REPO / "firmware" / "data" / "lump.bin"
 PARTITIONS_CSV = REPO / "firmware" / "partitions_lump.csv"
 
