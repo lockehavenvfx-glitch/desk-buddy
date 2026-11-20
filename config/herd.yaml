@@ -27,7 +27,7 @@ herd:
   #   alert    session needs you                      done     session just finished
   #   night    00:00-08:00 and quiet: the whole herd sleeps
   states:
-    idle: idle
+    idle: run          # owner's choice 2026-11-20: every deer runs by default. Set back to `idle` to have quiet sessions stand.
     working: run
     alert: needs_you
     done: done

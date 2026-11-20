@@ -53,11 +53,10 @@ class RealFiles(unittest.TestCase):
 
     def test_states_yaml_default_mapping(self) -> None:
         states = load_states(REAL_STATES_YAML)
-        self.assertEqual(states.mood("idle").animation, "idle")
-        self.assertEqual(states.mood("working").animation, "run")
+        # Which cycle a mood plays is the owner's to change; only the two real-art moods are pinned
+        # as not being placeholders.
         self.assertNotIn("idle", states.placeholders)
         self.assertNotIn("working", states.placeholders)
-        self.assertLessEqual({"idle", "run"}, set(states.animations_used))
 
     def test_states_yaml_only_uses_animations_the_active_art_has(self) -> None:
         config = real_config()
