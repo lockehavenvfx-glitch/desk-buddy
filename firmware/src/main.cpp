@@ -69,7 +69,7 @@
 #include "display_config.h"
 
 constexpr int PIN_SCLK = 40, PIN_MOSI = 41, PIN_DC = 38, PIN_CS = 39, PIN_RST = 42, PIN_BL = 20;
-constexpr bool PRISM_MIRROR = DISPLAY_MIRROR;  // rotations 4–7 are mirrored for the prism
+constexpr uint8_t PRISM_ROTATION = DISPLAY_ROTATION;  // setRotation 0-7 from display.orientation; 4-7 are mirrored
 constexpr uint32_t ESCALATE_MS = 45000, LONGHAUL_MS = 10UL * 60 * 1000;
 constexpr uint8_t BL_DAY = 255, BL_NIGHT = 70;
 constexpr uint32_t HOST_TIMEOUT_MS = 60000;    // bridge heartbeats every 15 s
@@ -690,7 +690,7 @@ static void webBegin() {
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_BL, OUTPUT); analogWrite(PIN_BL, BL_DAY);
-  tft.init(); tft.setRotation(PRISM_MIRROR ? 4 : 0); tft.fillScreen(TFT_BLACK);
+  tft.init(); tft.setRotation(PRISM_ROTATION); tft.fillScreen(TFT_BLACK);
   fb.setColorDepth(16); fb.setPsram(false);
   if (!fb.createSprite(DISPLAY_WIDTH, DISPLAY_HEIGHT)) { fb.setPsram(true); fb.createSprite(DISPLAY_WIDTH, DISPLAY_HEIGHT); }
   if (!mapArt() || !parseAnim()) {

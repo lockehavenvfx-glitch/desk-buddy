@@ -5,7 +5,12 @@ will show. Each cell is the full panel; pixels outside the visible footprint (sa
 prism_footprint's rounded corners) are faded into a dark neutral surround, so art that leaks
 outside the glass is still noticeable but clearly out of bounds.
 
+Two views: "art" shows frames upright, as baked (and as a correctly calibrated prism shows
+them); "panel" applies display.orientation, showing what the bare LCD displays without the
+prism.
+
     python -m deskbuddy.art.preview [--blob PATH] [--output PATH] [--mood NAME] [--gif]
+                                    [--view art|panel]
 """
 from __future__ import annotations
 
@@ -16,11 +21,11 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional, Protocol, Sequence, Tuple, Union, cast
+from typing import TYPE_CHECKING, Optional, Protocol, Sequence, Tuple, TypeVar, Union, cast
 
 from deskbuddy.art.effects import footprint_mask
 from deskbuddy.art.lumpbin import decode_frame, frame_offsets, parse_blob, rgb565_to_rgb
-from deskbuddy.config import DisplayConfig, load_app_config, repo_root
+from deskbuddy.config import DisplayConfig, Orientation, load_app_config, repo_root
 from deskbuddy.contracts import BlobInfo
 from deskbuddy.errors import ArtError, DeskBuddyError
 
@@ -38,6 +43,9 @@ __all__ = [
     "pil_draw",
     "pil_font",
     "save_atomic",
+    "VIEWS",
+    "orient_frame",
+    "describe_orientation",
     "write_contact_sheet",
     "write_loop_gif",
     "main",
@@ -135,6 +143,47 @@ GAP = 10
 CAPTION = 16
 FONT_SIZE = 13
 
+_Scalar = TypeVar("_Scalar", bound="np.generic")
+
+VIEWS = ("art", "panel")
+_VIEW_NOTES = {
+    "art": "upright, as a calibrated prism shows it",
+    "panel": "orientation applied, as the bare LCD shows it",
+}
+
+
+def orient_frame(grid: NDArray[_Scalar], orientation: Orientation) -> NDArray[_Scalar]:
+    """The pixel grid (rows first, any trailing channel axis) turned as the panel turns it.
+
+    Rotates clockwise by orientation.rotation, then mirrors left-right, then top-bottom (the
+    two flips commute). Pure: returns a new view or array, the input is untouched.
+    """
+    import numpy as np
+
+    out = np.rot90(grid, k=-(orientation.rotation // 90), axes=(0, 1))   # not-display: quarter turns
+    if orientation.flip_horizontal:
+        out = out[:, ::-1]
+    if orientation.flip_vertical:
+        out = out[::-1, :]
+    return out
+
+
+def describe_orientation(orientation: Orientation) -> str:
+    """One line such as "rotation 0, flip_h no, flip_v yes (setRotation 4)"."""
+    flip_h = "yes" if orientation.flip_horizontal else "no"
+    flip_v = "yes" if orientation.flip_vertical else "no"
+    return (f"rotation {orientation.rotation}, flip_h {flip_h}, flip_v {flip_v} "
+            f"(setRotation {orientation.lgfx_rotation})")
+
+
+def _check_view(view: str) -> None:
+    if view not in VIEWS:
+        raise ArtError(f"view {view!r} is not known; use one of {', '.join(VIEWS)}")
+
+
+def _viewed(grid: NDArray[_Scalar], display: DisplayConfig, view: str) -> NDArray[_Scalar]:
+    return orient_frame(grid, display.orientation) if view == "panel" else grid
+
 
 class _Decoder:
     """Decodes frames of one blob on demand, caching them as RGB arrays."""
@@ -165,7 +214,7 @@ def _masked(frame: Frame, footprint: NDArray[np.bool_], scale: int) -> PilImage:
     import numpy as np
 
     pil = pil_image()
-    out = frame.astype(np.float32)
+    out = np.array(frame, dtype=np.float32)
     surround = np.array(SURROUND, dtype=np.float32)
     outside = ~footprint
     out[outside] = out[outside] * OUTSIDE_KEEP + surround * (1.0 - OUTSIDE_KEEP)
@@ -202,13 +251,15 @@ def write_contact_sheet(
     max_per_row: int = 8,
     min_cell: int = 120,
     title: Optional[str] = None,
+    view: str = "art",
 ) -> Path:
     """Write a PNG with one labelled row per mood loop (up to `max_per_row` evenly sampled ticks).
 
     Cells are scaled up by an integer factor until the panel is at least `min_cell` px on its
-    longer side. Raises ArtFormatError for a bad blob, ArtError for an unknown mood.
+    longer side. `view` is "art" or "panel" (see the module docstring). Raises ArtFormatError
+    for a bad blob, ArtError for an unknown mood or view.
     """
-    return _sheet(_Decoder(blob_bytes, display), output_path, moods, max_per_row, min_cell, title)
+    return _sheet(_Decoder(blob_bytes, display), output_path, moods, max_per_row, min_cell, title, view)
 
 
 def _sheet(
@@ -218,7 +269,9 @@ def _sheet(
     max_per_row: int,
     min_cell: int,
     title: Optional[str],
+    view: str = "art",
 ) -> Path:
+    _check_view(view)
     pil = pil_image()
     display = decoder.display
     info = decoder.info
@@ -227,13 +280,14 @@ def _sheet(
         if mood not in info.moods:
             raise ArtError(f"mood {mood!r} is not in this blob; it has {', '.join(info.moods)}")
     scale = max(1, math.ceil(min_cell / max(display.width, display.height)))
-    cell_w, cell_h = display.width * scale, display.height * scale
-    footprint = footprint_mask(display, display.safe_box, display.prism_footprint.corner_radius)
+    footprint = _viewed(footprint_mask(display, display.safe_box, display.prism_footprint.corner_radius),
+                        display, view)
+    cell_h, cell_w = footprint.shape[0] * scale, footprint.shape[1] * scale
     font = pil_font(FONT_SIZE)
 
     rows = [(mood, info.loop_for(mood).frame_indices) for mood in chosen]
     columns = max(len(_sample(len(indices), max_per_row)) for _, indices in rows)
-    header = CAPTION * 2 + GAP
+    header = CAPTION * 3 + GAP
     row_h = cell_h + CAPTION + GAP
     width = LABEL_WIDTH + columns * (cell_w + GAP) + GAP
     height = header + len(rows) * row_h + GAP
@@ -247,6 +301,12 @@ def _sheet(
         fill=TEXT_DIM,
         font=font,
     )
+    draw.text(
+        (GAP, GAP // 2 + CAPTION * 2),
+        f"orientation: {describe_orientation(display.orientation)}; view: {view} ({_VIEW_NOTES[view]})",
+        fill=TEXT_DIM,
+        font=font,
+    )
     for row, (mood, indices) in enumerate(rows):
         y = header + row * row_h
         draw.text((GAP, y + cell_h // 2 - CAPTION), mood, fill=TEXT, font=font)
@@ -254,23 +314,32 @@ def _sheet(
                   fill=TEXT_DIM, font=font)
         for column, tick in enumerate(_sample(len(indices), max_per_row)):
             x = LABEL_WIDTH + column * (cell_w + GAP)
-            sheet.paste(_masked(decoder.rgb(indices[tick]), footprint, scale), (x, y))
+            frame = _viewed(decoder.rgb(indices[tick]), display, view)
+            sheet.paste(_masked(frame, footprint, scale), (x, y))
             draw.text((x, y + cell_h + 1), f"t{tick}", fill=TEXT_DIM, font=font)
     save_atomic(sheet, output_path, "PNG")
     log.info("contact sheet written to %s (%dx%d)", output_path, width, height)
     return output_path
 
 
-def write_loop_gif(blob_bytes: bytes, display: DisplayConfig, output_path: Path, mood: str, scale: int = 2) -> Path:
+def write_loop_gif(
+    blob_bytes: bytes,
+    display: DisplayConfig,
+    output_path: Path,
+    mood: str,
+    scale: int = 2,
+    view: str = "art",
+) -> Path:
     """Write an animated GIF of one mood's loop at the blob's fps, scaled by `scale`, masked.
 
     One GIF frame per tick; the GIF writer merges consecutive identical ticks into one longer
-    frame, so playback time is right even when frames repeat.
+    frame, so playback time is right even when frames repeat. `view` is "art" or "panel".
     """
-    return _gif(_Decoder(blob_bytes, display), output_path, mood, scale)
+    return _gif(_Decoder(blob_bytes, display), output_path, mood, scale, view)
 
 
-def _gif(decoder: _Decoder, output_path: Path, mood: str, scale: int) -> Path:
+def _gif(decoder: _Decoder, output_path: Path, mood: str, scale: int, view: str = "art") -> Path:
+    _check_view(view)
     pil = pil_image()
     if scale < 1:
         raise ArtError(f"GIF scale must be a whole number of at least 1, got {scale}")
@@ -278,13 +347,15 @@ def _gif(decoder: _Decoder, output_path: Path, mood: str, scale: int) -> Path:
     info = decoder.info
     if mood not in info.moods:
         raise ArtError(f"mood {mood!r} is not in this blob; it has {', '.join(info.moods)}")
-    footprint = footprint_mask(display, display.safe_box, display.prism_footprint.corner_radius)
+    footprint = _viewed(footprint_mask(display, display.safe_box, display.prism_footprint.corner_radius),
+                        display, view)
     indices = info.loop_for(mood).frame_indices
     frames: list[PilImage] = []
     rendered: dict[int, PilImage] = {}
     for index in indices:
         if index not in rendered:
-            rendered[index] = _masked(decoder.rgb(index), footprint, scale).quantize(
+            frame = _viewed(decoder.rgb(index), display, view)
+            rendered[index] = _masked(frame, footprint, scale).quantize(
                 colors=256, method=pil.Quantize.MEDIANCUT, dither=pil.Dither.NONE
             )
         frames.append(rendered[index])
@@ -307,6 +378,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--mood", help="only this mood (and the mood the GIF shows)")
     parser.add_argument("--gif", action="store_true", help="also write an animated GIF of one mood")
     parser.add_argument("--scale", type=int, default=2, help="GIF scale factor (whole number, default 2)")
+    parser.add_argument("--view", choices=VIEWS, default="art",
+                        help="art: upright, as a calibrated prism shows it (default); "
+                             "panel: display.orientation applied, as the bare LCD shows it")
     return parser
 
 
@@ -323,13 +397,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             raise ArtError(f"cannot read blob {blob} ({exc.strerror or exc}); bake it first or pass --blob") from None
         mood: Optional[str] = args.mood
         decoder = _Decoder(data, config.display)
-        _sheet(decoder, output, [mood] if mood else None, 8, 120, str(blob))
+        view: str = args.view
+        _sheet(decoder, output, [mood] if mood else None, 8, 120, str(blob), view)
         print(f"contact sheet: {output}")
         if args.gif:
             info = decoder.info
             gif_mood = mood or info.moods[0]
             gif_path = output.with_name(f"{output.stem}_{gif_mood}.gif")
-            _gif(decoder, gif_path, gif_mood, args.scale)
+            _gif(decoder, gif_path, gif_mood, args.scale, view)
             print(f"GIF ({gif_mood}, {len(info.loop_for(gif_mood).frame_indices)} ticks at {info.fps} fps): {gif_path}")
     except DeskBuddyError as exc:
         print(f"preview failed: {exc}", file=sys.stderr)

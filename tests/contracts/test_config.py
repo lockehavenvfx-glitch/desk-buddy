@@ -94,7 +94,9 @@ class DisplayValidation(unittest.TestCase):
         self.bad({"display.fps": True}, "display.fps")
         self.bad({"display.pixel_format": "rgb888"}, "display.pixel_format")
         self.bad({"display.background": "black"}, "display.background")
-        self.bad({"display.mirror": "yes"}, "display.mirror")
+        self.bad({"display.orientation.rotation": 45}, "display.orientation.rotation")
+        self.bad({"display.orientation.rotation": "90"}, "display.orientation.rotation")
+        self.bad({"display.orientation.flip_vertical": "yes"}, "display.orientation.flip_vertical")
         self.bad({"art.budget_bytes": 0}, "art.budget_bytes")
         self.bad({"art.fit": "stretch"}, "art.fit")
         self.bad({"art.palette_ladder": []}, "art.palette_ladder")
@@ -104,6 +106,31 @@ class DisplayValidation(unittest.TestCase):
         self.bad({"device.wifi.command_port": 70000}, "device.wifi.command_port")
         self.bad({"device.serial.usb_ids": []}, "device.serial.usb_ids")
         self.bad({"bridge.http_port": 0}, "bridge.http_port")
+
+    def test_default_orientation_is_upstreams_prism_setting(self) -> None:
+        orientation = real_config().display.orientation
+        self.assertEqual((orientation.rotation, orientation.flip_horizontal, orientation.flip_vertical),
+                         (0, False, True))
+        self.assertEqual(orientation.lgfx_rotation, 4)      # upstream: setRotation(PRISM_MIRROR ? 4 : 0)
+
+    def test_every_orientation_maps_to_its_own_panel_rotation(self) -> None:
+        from deskbuddy.config import Orientation
+
+        index = {(r, h, v): Orientation(r, h, v).lgfx_rotation
+                 for r in (0, 90, 180, 270) for h in (False, True) for v in (False, True)}
+        self.assertEqual(set(index.values()), set(range(8)))
+        for r in (0, 90, 180, 270):
+            self.assertEqual(index[(r, False, False)], r // 90)                      # plain turns
+            self.assertEqual(index[(r, False, True)], 4 + r // 90)                   # turned, then flipped
+            self.assertEqual(index[(r, True, True)], index[((r + 180) % 360, False, False)])   # both flips = half turn
+            self.assertEqual(index[(r, True, False)], index[((r + 180) % 360, False, True)])
+        self.assertFalse(Orientation(180, True, False).swaps_axes)
+        self.assertTrue(Orientation(270, False, False).swaps_axes)
+
+    def test_orientation_is_read_from_yaml(self) -> None:
+        config = small_config(self.folder, {"display.orientation": {
+            "rotation": 90, "flip_horizontal": True, "flip_vertical": False}})
+        self.assertEqual(config.display.orientation.lgfx_rotation, 7)
 
     def test_safe_area_must_leave_room(self) -> None:
         self.bad({"display.width": 20, "display.safe_area": {"left": 10, "top": 0, "right": 10, "bottom": 0}},

@@ -7,7 +7,16 @@ display:
   height: 240
   pixel_format: rgb565       # the only format the firmware decodes
   fps: 24                    # playback rate written into the art blob header
-  mirror: true               # the prism shows the panel mirrored (LovyanGFX rotation 4)
+  # How the picture is turned and flipped so it reads correctly through the glass prism.
+  # Done by the panel hardware, so the art, the corner counters and the firmware's own text
+  # all follow it; art is always baked upright. Rotate first (clockwise), then flip.
+  # The default below is exactly what upstream hardcodes for this prism.
+  # To calibrate on the real cube: python -m deskbuddy.art.calibrate  (arrow + text pattern).
+  # Changing this needs a firmware rebuild and flash, not an art re-bake.
+  orientation:
+    rotation: 0              # 0 | 90 | 180 | 270
+    flip_horizontal: false   # mirror left-right
+    flip_vertical: true      # mirror top-bottom
   background: "#000000"      # composited behind transparent PNGs; black reads best in the glass
   # The part of the panel the glass prism actually shows well. Used by the art crop and by
   # the preview mask. Inset in pixels from each edge of the panel.

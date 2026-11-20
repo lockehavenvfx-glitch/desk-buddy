@@ -45,6 +45,7 @@ UPSTREAM_LITERALS: Mapping[str, int] = {
     "DISPLAY_HEIGHT / 2 - 16": 104,    # "no drawings yet" y
     "DISPLAY_HEIGHT / 2 + 4": 124,     # "tools/ota.py --art" y
 }
+NO_TURN = {"rotation": 0, "flip_horizontal": False, "flip_vertical": False}
 EXPRESSION = re.compile(r"DISPLAY_(?:WIDTH|HEIGHT)(?:\s*[-+*/]\s*\d+(?![\w.]))*")
 
 
@@ -91,7 +92,12 @@ class RenderHeader(unittest.TestCase):
         self.assertEqual(values["DISPLAY_WIDTH"], str(config.display.width))
         self.assertEqual(values["DISPLAY_HEIGHT"], str(config.display.height))
         self.assertEqual(values["DISPLAY_PIXELS"], str(config.display.pixel_count))
-        self.assertEqual(values["DISPLAY_MIRROR"], str(int(config.display.mirror)))
+        orientation = config.display.orientation
+        self.assertEqual(values["DISPLAY_ROTATION"], str(orientation.lgfx_rotation))
+        self.assertEqual(values["DISPLAY_ORIENT_DEGREES"], str(orientation.rotation))
+        self.assertEqual(values["DISPLAY_FLIP_H"], str(int(orientation.flip_horizontal)))
+        self.assertEqual(values["DISPLAY_FLIP_V"], str(int(orientation.flip_vertical)))
+        self.assertNotIn("DISPLAY_MIRROR", header)
         self.assertEqual(
             (values["DISPLAY_BG_R"], values["DISPLAY_BG_G"], values["DISPLAY_BG_B"]),
             tuple(str(c) for c in config.display.background),
@@ -106,16 +112,66 @@ class RenderHeader(unittest.TestCase):
 
     def test_small_config_differs(self) -> None:
         with tempfile.TemporaryDirectory(prefix="db fw ") as folder:
-            config = small_config(Path(folder), {"display.mirror": False})
+            config = small_config(Path(folder), {"display.orientation": NO_TURN})
             values = _defines(render_header(config, body_tint=True))
         self.assertEqual(values["DISPLAY_WIDTH"], "20")
         self.assertEqual(values["DISPLAY_HEIGHT"], "16")
         self.assertEqual(values["DISPLAY_PIXELS"], "320")
-        self.assertEqual(values["DISPLAY_MIRROR"], "0")
+        self.assertEqual(values["DISPLAY_ROTATION"], "0")
+        self.assertEqual((values["DISPLAY_ORIENT_DEGREES"], values["DISPLAY_FLIP_H"], values["DISPLAY_FLIP_V"]),
+                         ("0", "0", "0"))
         self.assertEqual((values["DISPLAY_BG_R"], values["DISPLAY_BG_G"], values["DISPLAY_BG_B"]), ("16", "32", "48"))
         self.assertEqual(values["ART_BODY_TINT"], "1")
         self.assertEqual(values["ART_BUDGET_BYTES"], "200000UL")
         self.assertNotEqual(render_header(real_config(), body_tint=False), render_header(config, body_tint=False))
+
+
+class OrientationHeader(unittest.TestCase):
+    # (rotation, flip_horizontal, flip_vertical) -> LovyanGFX setRotation index, per
+    # Orientation.lgfx_rotation's documented equivalences.
+    CASES = {
+        (0, False, False): 0, (90, False, False): 1, (180, False, False): 2, (270, False, False): 3,
+        (0, False, True): 4, (90, False, True): 5, (180, False, True): 6, (270, False, True): 7,
+        (0, True, False): 6, (90, True, False): 7, (180, True, False): 4, (270, True, False): 5,
+        (0, True, True): 2, (90, True, True): 3, (180, True, True): 0, (270, True, True): 1,
+    }
+
+    def test_every_orientation_reaches_its_rotation_index(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="db fw ") as folder:
+            reached: set[int] = set()
+            for index, ((degrees, flip_h, flip_v), expected) in enumerate(self.CASES.items()):
+                orientation = {"rotation": degrees, "flip_horizontal": flip_h, "flip_vertical": flip_v}
+                # Square panel, so quarter turns are allowed.
+                config = small_config(Path(folder) / str(index),
+                                      {"display.orientation": orientation, "display.height": 20})
+                values = _defines(header_for(config))
+                self.assertEqual(values["DISPLAY_ROTATION"], str(expected), orientation)
+                self.assertEqual(values["DISPLAY_ORIENT_DEGREES"], str(degrees))
+                self.assertEqual(values["DISPLAY_FLIP_H"], str(int(flip_h)))
+                self.assertEqual(values["DISPLAY_FLIP_V"], str(int(flip_v)))
+                reached.add(int(values["DISPLAY_ROTATION"]))
+        self.assertEqual(reached, set(range(8)))
+
+    def test_real_config_keeps_upstreams_prism_rotation(self) -> None:
+        # Upstream hardcoded setRotation(4) for the prism; the shipped YAML reproduces it.
+        self.assertEqual(_defines(header_for(real_config()))["DISPLAY_ROTATION"], "4")
+
+    def test_quarter_turn_on_a_non_square_panel_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="db fw ") as folder:
+            for degrees in (90, 270):
+                orientation = {"rotation": degrees, "flip_horizontal": False, "flip_vertical": True}
+                config = small_config(Path(folder) / str(degrees), {"display.orientation": orientation})
+                target = Path(folder) / "inc dir" / "display_config.h"
+                with self.assertRaises(ConfigError) as caught:
+                    write_header(target, config)
+                self.assertFalse(target.exists())
+                message = str(caught.exception)
+                self.assertIn(str(degrees), message)
+                self.assertIn("20x16", message)
+            for degrees in (0, 180):
+                orientation = {"rotation": degrees, "flip_horizontal": True, "flip_vertical": False}
+                config = small_config(Path(folder) / f"ok{degrees}", {"display.orientation": orientation})
+                self.assertIn("DISPLAY_ROTATION", header_for(config))
 
 
 class BodyTint(unittest.TestCase):
@@ -246,7 +302,10 @@ class MainCppPatch(unittest.TestCase):
                 self.assertTrue(0 <= value <= max(width, height), (expression, width, height, value))
 
     def test_switches_come_from_the_header(self) -> None:
-        self.assertIn("PRISM_MIRROR = DISPLAY_MIRROR;", self.code)
+        self.assertIn("PRISM_ROTATION = DISPLAY_ROTATION;", self.code)
+        self.assertIn("tft.setRotation(PRISM_ROTATION);", self.code)
+        self.assertNotIn("PRISM_MIRROR", self.code)
+        self.assertEqual(len(re.findall(r"setRotation\(", self.code)), 1)
         self.assertRegex(self.code, r"recolor\(uint16_t stored\) \{\s*if \(!ART_BODY_TINT\) return stored;")
         self.assertIn("i < DISPLAY_PIXELS", self.code)
         self.assertIn("p.memory_height = 320;", self.code)

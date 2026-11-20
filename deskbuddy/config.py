@@ -19,6 +19,7 @@ __all__ = [
     "Rgb",
     "Insets",
     "PrismFootprint",
+    "Orientation",
     "DisplayConfig",
     "ArtConfig",
     "UsbId",
@@ -56,6 +57,7 @@ Rgb = tuple[int, int, int]
 EffectValue = Union[int, float, str]
 
 _PIXEL_FORMATS = ("rgb565",)
+_ROTATIONS = (0, 90, 180, 270)      # not-display: the four quarter turns
 _FITS = ("contain", "cover")
 _RESAMPLES = ("lanczos", "bicubic", "nearest")
 _FOOTPRINT_SHAPES = ("square", "rounded")
@@ -81,12 +83,51 @@ class PrismFootprint:
 
 
 @dataclass(frozen=True)
+class Orientation:
+    """How the picture is turned and flipped so it reads correctly through the prism.
+
+    Applied by the panel hardware (the firmware's LovyanGFX setRotation), so the art, the
+    corner counters and the firmware's own text all follow it. Art is always baked upright.
+
+    The picture is first rotated clockwise by `rotation` degrees, then flipped.
+    """
+
+    rotation: int             # 0, 90, 180 or 270, clockwise
+    flip_horizontal: bool     # mirror left-right
+    flip_vertical: bool       # mirror top-bottom
+
+    @property
+    def lgfx_rotation(self) -> int:
+        """The LovyanGFX setRotation() index, 0 to 7, for this orientation.
+
+        LovyanGFX: 0-3 are clockwise quarter turns, 4-7 are the same turns flipped
+        top-bottom. Both flips together equal a half turn; a left-right flip equals a
+        top-bottom flip plus a half turn. Upstream hardcodes 4 for the prism, which is
+        (rotation 0, flip_vertical). Which index reads correctly on a given cube face is
+        settled with the calibration pattern, not by this arithmetic.
+        """
+        turns = self.rotation // 90
+        if self.flip_horizontal and self.flip_vertical:
+            return (turns + 2) % 4
+        if self.flip_vertical:
+            return 4 + turns
+        if self.flip_horizontal:
+            return 4 + (turns + 2) % 4
+        return turns
+
+    @property
+    def swaps_axes(self) -> bool:
+        """True when width and height trade places (quarter and three-quarter turns)."""
+        return self.rotation in (90, 270)        # not-display: quarter-turn angles
+
+
+@dataclass(frozen=True)
 class DisplayConfig:
     width: int
     height: int
     pixel_format: str
     fps: int
-    mirror: bool
+    orientation: Orientation
     background: Rgb
     safe_area: Insets
     prism_footprint: PrismFootprint
@@ -381,6 +422,17 @@ def _port(section: _Section, name: str) -> int:
 
 # ---------------------------------------------------------------- display.yaml
 
+def _orientation(section: _Section) -> Orientation:
+    rotation = section.integer("rotation")
+    if rotation not in _ROTATIONS:
+        raise section.fail("rotation", f"must be one of 0, 90, 180, 270; got {rotation}")
+    return Orientation(
+        rotation=rotation,
+        flip_horizontal=section.boolean("flip_horizontal"),
+        flip_vertical=section.boolean("flip_vertical"),
+    )
+
+
 def _display(section: _Section) -> DisplayConfig:
     width = section.integer("width", 1)
     height = section.integer("height", 1)
@@ -401,7 +453,7 @@ def _display(section: _Section) -> DisplayConfig:
         height=height,
         pixel_format=section.text("pixel_format", _PIXEL_FORMATS),
         fps=section.integer("fps", 1, 255),          # u8 in the blob header
-        mirror=section.boolean("mirror"),
+        orientation=_orientation(section.section("orientation")),
         background=section.colour("background"),
         safe_area=insets,
         prism_footprint=PrismFootprint(shape=shape, corner_radius=radius if shape == "rounded" else 0),
