@@ -425,7 +425,8 @@ static int32_t herdFrameOf(int s, uint32_t now) {
   int l = H.slotLayer[s], t = herdState[s];
   uint32_t period = 1000u * H.len[l][t], age = now - herdStart[s];   // one period = fps*len ticks = a whole number of loops
   if (age >= period) { herdStart[s] += age - age % period; age %= period; }   // keeps age small: millis() wrap can't bite
-  return rd16(H.seq[l][t] + 2 * ((uint64_t(age) * H.fps / 1000) % H.len[l][t]));
+  // each slot starts its loop a fraction of the way in (slot s: s/nSlots), so deer sharing a cycle are out of step
+  return rd16(H.seq[l][t] + 2 * ((uint64_t(age) * H.fps / 1000 + uint32_t(s) * H.len[l][t] / H.nSlots) % H.len[l][t]));
 }
 static bool herdAdvance(uint32_t now) {
   bool changed = false;

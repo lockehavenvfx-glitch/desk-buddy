@@ -250,6 +250,7 @@ upstream's bridge is not modified.
 - With at least `minDeer` (from the herd section; `herd.min_deer` in YAML) slots filled, the
   board draws the herd: background colour, then each filled slot back to front, each deer
   looping its own state's animation from the tick its state last changed. A state change cuts.
+  Slot s (of n) starts its loop s/n of the way in, so deer playing the same cycle are out of step.
 - With fewer, it shows the single full-frame mood exactly as before (`s`, transitions,
   escalation, everything in section 3).
 - The corner counters (`o`) are drawn over either view. The offline mark too.
