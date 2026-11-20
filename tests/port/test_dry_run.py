@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from deskbuddy.config import load_herd
 from deskbuddy.dry_run import DryRunStack, StepResult, run_scenario
 from deskbuddy.paths import HOME_ENV
 
@@ -32,6 +33,11 @@ class DryRunCommand(unittest.TestCase):
             self.assertIn("-> board shows working", out)
             self.assertIn("sent: s alert | o 0 1 0", out)
             self.assertIn("board said: err unknown event", out)
+            herd = load_herd()
+            empty = " ".join(["-"] * (len(herd.slots) - 1))
+            first = "alert" if herd.enabled else "-"
+            self.assertIn(f"herd: {first} {empty}".rstrip(), out)
+            self.assertEqual(out.count("            herd: "), out.count(" -> board shows "))
             self.assertIn("OK: all ", out)
             self.assertNotIn("FAIL", out)
             self.assertEqual(os.listdir(folder), [], "the dry run left files behind")

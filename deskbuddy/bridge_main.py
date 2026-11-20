@@ -4,6 +4,10 @@ Upstream's bridge is loaded unchanged from the repo and given Windows parts: the
 BoardLink in place of its Device, NullFocus, and its own Sounds class whose `afplay` calls are
 routed to a SoundPlayer by replacing the module's `subprocess` name (deskbuddy.platform.afplay_shim).
 Everything else (hook rules, HTTP handler, calendar, Slack, state file) is upstream code.
+
+The herd (docs/PROTOCOL.md section 8) is added from the outside: a HerdReporter watches the
+Buddy, a Handler subclass pokes it after every POST, Buddy.status is wrapped on the instance to
+add the `herd` key, and the link's on_ready resends the `g` line after upstream's resend.
 """
 from __future__ import annotations
 
@@ -18,15 +22,17 @@ from pathlib import Path
 from types import ModuleType
 from typing import IO, Any, Mapping, Optional, Protocol, TextIO, cast
 
-from deskbuddy.config import AppConfig, load_app_config, repo_root
+from deskbuddy.config import AppConfig, HerdConfig, config_dir, load_app_config, load_herd, repo_root
 from deskbuddy.contracts import BoardLink, PathProvider, SoundPlayer, WindowWatcher
 from deskbuddy.errors import ConfigError, DeskBuddyError
+from deskbuddy.herd import HerdReporter
 from deskbuddy.paths import HOME_ENV, RuntimePaths
 from deskbuddy.platform.afplay_shim import AfplayShim
 from deskbuddy.platform.null import NullFocus, NullWatcher
 
 __all__ = [
     "BridgeBuddy",
+    "BridgeServer",
     "UPSTREAM_BRIDGE",
     "UPSTREAM_LOGGER",
     "redirect_missing_streams",
@@ -50,6 +56,20 @@ class BridgeBuddy(Protocol):
     def board_line(self, text: str) -> None: ...
     def hook(self, payload: Mapping[str, object]) -> None: ...
     def status(self) -> Mapping[str, object]: ...
+
+
+class BridgeServer(ThreadingHTTPServer):
+    """Upstream's HTTP server; server_close() also stops the herd reporter's thread."""
+
+    herd: Optional[HerdReporter] = None
+
+    def server_close(self) -> None:
+        try:
+            super().server_close()
+        finally:
+            reporter = self.herd
+            if reporter is not None:
+                reporter.close()
 
 
 def redirect_missing_streams(paths: PathProvider) -> Optional[IO[str]]:
@@ -111,6 +131,46 @@ def _watch_windows(watcher: WindowWatcher, app: Any) -> None:
         time.sleep(watcher.poll_seconds)
 
 
+def _load_herd_or_disabled() -> HerdConfig:
+    """herd.yaml, or a disabled herd if the file is missing or wrong.
+
+    The bridge runs windowless: refusing to start over a typo in a layout file would freeze
+    the cube with nothing on screen to say why. The single deer keeps working instead, and
+    bridge.log says what is wrong with the file.
+    """
+    try:
+        return load_herd()
+    except ConfigError as exc:
+        log.warning("herd disabled: %s", exc)
+        return HerdConfig(enabled=False, min_deer=1, layers=(), slots=(), animations={},
+                          source=config_dir() / "herd.yaml")
+
+
+def _herd_handler(handler: Any, reporter: HerdReporter) -> Any:
+    """A subclass of upstream's Handler whose do_POST pokes the herd reporter afterwards."""
+    upstream_post: Any = handler.do_POST
+
+    def do_post(self: Any) -> None:
+        try:
+            upstream_post(self)
+        finally:
+            reporter.poke()
+
+    return type("HerdHandler", (handler,), {"do_POST": do_post})
+
+
+def _wrap_status(buddy: Any, reporter: HerdReporter) -> None:
+    """Replace buddy.status on the instance with one that adds the `herd` key last."""
+    upstream_status: Any = buddy.status
+
+    def status() -> dict[str, object]:
+        data = cast("dict[str, object]", upstream_status())
+        data["herd"] = reporter.status()
+        return data
+
+    setattr(buddy, "status", status)
+
+
 def build(
     config: AppConfig,
     paths: PathProvider,
@@ -118,13 +178,17 @@ def build(
     sound_player: SoundPlayer,
     watcher: WindowWatcher,
     port: Optional[int] = None,
-) -> tuple[ThreadingHTTPServer, BridgeBuddy, ModuleType]:
+    herd: Optional[HerdConfig] = None,
+) -> tuple[BridgeServer, BridgeBuddy, ModuleType]:
     """Load upstream's bridge, wire the Windows parts in, and bind (not serve) its HTTP server.
 
     Sets DESKBUDDY_HOME to `paths.home` for this process. `port` overrides bridge.http_port
-    (tests pass 0 for an ephemeral port). Starts upstream's daemon threads (tick, calendar,
-    Slack) and, if `watcher.available`, a watcher thread.
+    (tests pass 0 for an ephemeral port); `herd` defaults to load_herd(). Starts upstream's
+    daemon threads (tick, calendar, Slack), the herd reporter's thread once the server is
+    bound (server.server_close() stops it; it is `server.herd`) and, if `watcher.available`,
+    a watcher thread.
     """
+    herd_config = herd if herd is not None else _load_herd_or_disabled()
     os.environ[HOME_ENV] = str(paths.home)
     paths.ensure()
     if not paths.sounds_json.exists():
@@ -136,8 +200,15 @@ def build(
 
     upstream: Any = module          # dynamically loaded upstream code: untyped by nature
     buddy: Any = upstream.Buddy(dev=link, focus=NullFocus(), sounds=upstream.Sounds())
-    link.on_ready = buddy.resend
+    reporter = HerdReporter(buddy, module, link, herd_config)
+
+    def on_ready() -> None:
+        buddy.resend()
+        reporter.resend()
+
+    link.on_ready = on_ready
     link.on_line = buddy.board_line
+    _wrap_status(buddy, reporter)
     setattr(module, "buddy", buddy)
     buddy.app = upstream.AppPages(buddy)
     buddy.calendar = upstream.Calendar()
@@ -149,7 +220,10 @@ def build(
         ).start()
 
     host = config.bridge.http_host
-    server = ThreadingHTTPServer((host, config.bridge.http_port if port is None else port), upstream.Handler)
+    handler = _herd_handler(upstream.Handler, reporter)
+    server = BridgeServer((host, config.bridge.http_port if port is None else port), handler)
+    server.herd = reporter
+    reporter.start()
     bound_port = int(server.server_address[1])
     log.info("desk-buddy bridge listening on %s:%d", host, bound_port)
     return server, cast(BridgeBuddy, buddy), module

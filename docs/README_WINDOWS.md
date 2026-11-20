@@ -193,6 +193,36 @@ folder and uses no real port or board. `--pause 0` runs it without pauses.
 To force one COM port, set `device.serial.port: "COM5"` in `config\display.yaml`, or
 `$env:DESKBUDDY_PORT = "COM5"` for one run.
 
+### The herd
+
+One small deer per Claude Code session, each showing its own session's state (`idle`,
+`working`, `alert`, `done` for 8 s after it finishes, and `night` for every deer when the
+bridge's mood is night). A session keeps its place until it ends; Chat/Cowork sessions get no
+deer, and sessions beyond the number of slots get none until a place frees. With fewer than
+`min_deer` sessions the board shows the single large deer exactly as before. The corner counters
+still count every session. `GET /status` has a `herd` array: one entry per slot, `null` or
+`{session, state}`.
+
+`config\herd.yaml`:
+
+| Field | What it sets |
+|---|---|
+| `enabled` | `false` turns the herd off: the bridge sends no `g` line and the board keeps the single deer |
+| `min_deer` | how many sessions before the herd replaces the single deer |
+| `layers` | depth layers, back to front: `name`, `scale` (of the full-size frame), `brightness` |
+| `slots` | where deer stand (`layer`, `x` centre, `y` bottom, as fractions of the panel); their count is the most deer shown |
+| `states` | which manifest animation each per-deer state plays |
+
+After changing it:
+
+- `slots`, `layers`, `states` (the animations) and `min_deer` are stored in the art, so re-bake
+  (2.1) and send the art again (`deskbuddy.flash --art-only`, or `deskbuddy.ota --art`).
+- Restart the bridge task so it reads the file again (it reads `enabled` and the slot count):
+  `schtasks /End /TN DeskBuddyBridge` then `schtasks /Run /TN DeskBuddyBridge`.
+- Look before flashing: `.\.venv\Scripts\python.exe -m deskbuddy.art.preview --herd` (a sheet of
+  example line-ups composited the way the board draws them; `--herd-gif "working idle alert"`
+  animates one).
+
 ## 4. Add a new deer cycle
 
 Example: give `alert` (Claude needs you) its own animation.

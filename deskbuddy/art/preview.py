@@ -10,7 +10,10 @@ them); "panel" applies display.orientation, showing what the bare LCD displays w
 prism.
 
     python -m deskbuddy.art.preview [--blob PATH] [--output PATH] [--mood NAME] [--gif]
-                                    [--view art|panel]
+                                    [--view art|panel] [--herd] [--herd-gif "LINE-UP"]
+
+--herd writes the herd sheet instead (example line-ups composited the way the board draws them,
+see compose_herd); --herd-gif writes an animated GIF of one line-up, e.g. "working idle alert done".
 """
 from __future__ import annotations
 
@@ -24,10 +27,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Protocol, Sequence, Tuple, TypeVar, Union, cast
 
 from deskbuddy.art.effects import footprint_mask
-from deskbuddy.art.lumpbin import decode_frame, frame_offsets, parse_blob, rgb565_to_rgb
+from deskbuddy.art.herdbin import HerdBlobInfo, HerdFrame, decode_sprite, parse_herd, split_art
+from deskbuddy.art.lumpbin import decode_frame, frame_offsets, parse_blob, rgb565, rgb565_to_rgb
 from deskbuddy.config import DisplayConfig, Orientation, load_app_config, repo_root
 from deskbuddy.contracts import BlobInfo
-from deskbuddy.errors import ArtError, DeskBuddyError
+from deskbuddy.errors import ArtError, ArtFormatError, DeskBuddyError
 
 if TYPE_CHECKING:
     import numpy as np
@@ -48,6 +52,12 @@ __all__ = [
     "describe_orientation",
     "write_contact_sheet",
     "write_loop_gif",
+    "herd_sprites",
+    "compose_herd",
+    "herd_lineups",
+    "parse_lineup",
+    "write_herd_sheet",
+    "write_herd_gif",
     "main",
 ]
 
@@ -189,10 +199,12 @@ class _Decoder:
     """Decodes frames of one blob on demand, caching them as RGB arrays."""
 
     def __init__(self, data: bytes, display: DisplayConfig) -> None:
-        self.data = data
+        lump, herd = split_art(data, display.pixel_count)
+        self.data = lump
+        self.herd = herd
         self.display = display
-        self.info: BlobInfo = parse_blob(data, display.pixel_count)
-        self.starts = frame_offsets(data)
+        self.info: BlobInfo = parse_blob(lump, display.pixel_count)
+        self.starts = frame_offsets(lump)
         self._cache: dict[int, Frame] = {}
 
     def rgb(self, index: int) -> Frame:
@@ -368,6 +380,239 @@ def _gif(decoder: _Decoder, output_path: Path, mood: str, scale: int, view: str 
     return output_path
 
 
+# ---------------------------------------------------------------- the herd
+
+def herd_sprites(herd: bytes) -> tuple[HerdBlobInfo, tuple[HerdFrame, ...]]:
+    """Parse a HERD section and decode every sprite, in stored order."""
+    info = parse_herd(herd)
+    position = len(herd) - sum(info.frame_sizes)
+    sprites: list[HerdFrame] = []
+    for size in info.frame_sizes:
+        frame, used = decode_sprite(herd, position)
+        if used != size:
+            raise ArtFormatError(f"herd sprite at byte {position} is {used} bytes, the table says {size}")
+        sprites.append(frame)
+        position += used
+    return info, tuple(sprites)
+
+
+def compose_herd(
+    herd_info: HerdBlobInfo,
+    sprites: Sequence[HerdFrame],
+    states_per_slot: Sequence[Optional[str]],
+    tick: int,
+    display: DisplayConfig,
+) -> NDArray[np.uint16]:
+    """The panel as the board draws the herd: a (height, width) grid of rgb565 values.
+
+    Reference renderer for docs/PROTOCOL.md section 8: fill with display.background, then every
+    filled slot (a state name; None or "-" is empty; slots past the end are empty) in order of
+    layer then slot index; each draws frame seq[layer][state][tick % length] with its box at
+    slot origin + box offset, clipped to the panel, skipping pixels equal to the key. Every deer
+    uses the same `tick` here; the firmware counts each deer's ticks from its last state change.
+    """
+    import numpy as np
+
+    if len(states_per_slot) > len(herd_info.slots):
+        raise ArtError(f"{len(states_per_slot)} deer for {len(herd_info.slots)} herd slots")
+    red, green, blue = display.background
+    grid = np.full((display.height, display.width), rgb565(red, green, blue), dtype=np.uint16)
+    order = sorted(range(len(herd_info.slots)), key=lambda index: (herd_info.slots[index][0], index))
+    for slot in order:
+        state = states_per_slot[slot] if slot < len(states_per_slot) else None
+        if state is None or state == "-":
+            continue
+        if state not in herd_info.states:
+            raise ArtError(f"herd state {state!r} is not one of {', '.join(herd_info.states)}")
+        layer, slot_x, slot_y = herd_info.slots[slot]
+        sequence = herd_info.sequence(layer, state)
+        frame = sprites[sequence[tick % len(sequence)]]
+        if frame.width == 0 or frame.height == 0:
+            continue
+        pixels = np.array(frame.pixels, dtype=np.uint16).reshape(frame.height, frame.width)
+        left, top = slot_x + frame.x, slot_y + frame.y
+        x0, y0 = max(0, left), max(0, top)
+        x1, y1 = min(display.width, left + frame.width), min(display.height, top + frame.height)
+        if x0 >= x1 or y0 >= y1:
+            continue
+        patch = pixels[y0 - top:y1 - top, x0 - left:x1 - left]
+        target = grid[y0:y1, x0:x1]
+        opaque = patch != herd_info.key
+        target[opaque] = patch[opaque]
+    return grid
+
+
+def _rgb_grid(grid: NDArray[np.uint16]) -> Frame:
+    import numpy as np
+
+    unique, inverse = np.unique(grid, return_inverse=True)
+    lut = np.array([rgb565_to_rgb(int(value)) for value in unique], dtype=np.uint8)
+    return lut[inverse.reshape(-1)].reshape(grid.shape[0], grid.shape[1], 3)
+
+
+def herd_lineups(info: HerdBlobInfo) -> list[tuple[str, tuple[Optional[str], ...]]]:
+    """The preview line-ups: all idle, all working, a mix, the night herd, two deer, then every
+    remaining state with every slot filled. Labels are the "g" command's tokens."""
+    slots = len(info.slots)
+    mixed = tuple(info.states[index % len(info.states)] for index in range(slots))
+    preferred = [
+        tuple(["idle"] * slots),
+        tuple(["working"] * slots),
+        tuple((["working", "idle", "alert", "done"] + list(mixed))[:slots]),
+        tuple(["night"] * slots),
+        tuple(["working", "idle"][:slots]),
+    ]
+    preferred.extend(tuple([state] * slots) for state in info.states)
+    lineups: list[tuple[str, tuple[Optional[str], ...]]] = []
+    seen: set[tuple[Optional[str], ...]] = set()
+    for states in preferred:
+        lineup: tuple[Optional[str], ...] = tuple(state if state in info.states else None for state in states)
+        if lineup in seen:
+            continue
+        seen.add(lineup)
+        lineups.append((" ".join(state or "-" for state in lineup), lineup))
+    return lineups
+
+
+def parse_lineup(text: str, info: HerdBlobInfo) -> tuple[Optional[str], ...]:
+    """A "g" command argument ("working idle - alert") as per-slot states, checked like the board."""
+    tokens = text.split()
+    if len(tokens) > len(info.slots):
+        raise ArtError(f"line-up {text!r} names {len(tokens)} deer; this herd has {len(info.slots)} slots")
+    states: list[Optional[str]] = []
+    for token in tokens:
+        if token == "-":
+            states.append(None)
+        elif token in info.states:
+            states.append(token)
+        else:
+            raise ArtError(f"line-up {text!r}: {token!r} is not one of {', '.join(info.states)} or -")
+    return tuple(states)
+
+
+def _lineup_length(info: HerdBlobInfo, lineup: Sequence[Optional[str]]) -> int:
+    lengths = [len(info.sequence(info.slots[slot][0], state))
+               for slot, state in enumerate(lineup) if state is not None]
+    return max(lengths, default=1)
+
+
+def _herd_of(decoder: _Decoder) -> tuple[HerdBlobInfo, tuple[HerdFrame, ...]]:
+    if decoder.herd is None:
+        raise ArtError("this art file has no herd section; bake with config/herd.yaml enabled "
+                       "(python -m deskbuddy.art.bake without --no-herd)")
+    return herd_sprites(decoder.herd)
+
+
+def write_herd_sheet(
+    art_bytes: bytes,
+    display: DisplayConfig,
+    output_path: Path,
+    ticks_per_row: int = 6,
+    min_cell: int = 120,
+    title: Optional[str] = None,
+    view: str = "art",
+) -> Path:
+    """Write a PNG with one row per herd_lineups() line-up, composited at evenly spaced ticks.
+
+    `art_bytes` is a whole art file (LUMP blob plus HERD section). ArtError if it has no herd.
+    """
+    return _herd_sheet(_Decoder(art_bytes, display), output_path, ticks_per_row, min_cell, title, view)
+
+
+def _herd_sheet(decoder: _Decoder, output_path: Path, ticks_per_row: int, min_cell: int,
+                title: Optional[str], view: str) -> Path:
+    _check_view(view)
+    pil = pil_image()
+    display = decoder.display
+    info, sprites = _herd_of(decoder)
+    scale = max(1, math.ceil(min_cell / max(display.width, display.height)))
+    footprint = _viewed(footprint_mask(display, display.safe_box, display.prism_footprint.corner_radius),
+                        display, view)
+    cell_h, cell_w = footprint.shape[0] * scale, footprint.shape[1] * scale
+    font = pil_font(FONT_SIZE)
+    lineups = herd_lineups(info)
+    columns = max(len(_sample(_lineup_length(info, lineup), ticks_per_row)) for _, lineup in lineups)
+    header = CAPTION * 3 + GAP
+    row_h = cell_h + CAPTION + GAP
+    label_w = LABEL_WIDTH + LABEL_WIDTH // 2
+    width = label_w + columns * (cell_w + GAP) + GAP
+    height = header + len(lineups) * row_h + GAP
+    sheet = pil.new("RGB", (width, height), SHEET_BACKGROUND)
+    draw = pil_draw(sheet)
+    cells = ", ".join(f"{cell_w_}x{cell_h_}" for cell_w_, cell_h_ in info.cells)
+    draw.text((GAP, GAP // 2), title or "herd preview", fill=TEXT, font=font)
+    draw.text((GAP, GAP // 2 + CAPTION),
+              f"{info.fps} fps, {info.frame_count} unique sprites, {info.total_bytes:,} bytes, cells {cells}, "
+              f"min_deer {info.min_deer}; faded area is outside the prism footprint", fill=TEXT_DIM, font=font)
+    draw.text((GAP, GAP // 2 + CAPTION * 2),
+              f"view: {view} ({_VIEW_NOTES[view]}); every deer on the same tick here", fill=TEXT_DIM, font=font)
+    for row, (label, lineup) in enumerate(lineups):
+        y = header + row * row_h
+        count = sum(1 for state in lineup if state is not None)
+        draw.text((GAP, y + cell_h // 2 - CAPTION), f"g {label}", fill=TEXT, font=font)
+        note = f"{count} deer" if count >= info.min_deer else f"{count} deer: board shows full-frame"
+        draw.text((GAP, y + cell_h // 2), note, fill=TEXT_DIM, font=font)
+        for column, tick in enumerate(_sample(_lineup_length(info, lineup), ticks_per_row)):
+            x = label_w + column * (cell_w + GAP)
+            frame = _viewed(_rgb_grid(compose_herd(info, sprites, lineup, tick, display)), display, view)
+            sheet.paste(_masked(frame, footprint, scale), (x, y))
+            draw.text((x, y + cell_h + 1), f"t{tick}", fill=TEXT_DIM, font=font)
+    save_atomic(sheet, output_path, "PNG")
+    log.info("herd sheet written to %s (%dx%d)", output_path, width, height)
+    return output_path
+
+
+def write_herd_gif(
+    art_bytes: bytes,
+    display: DisplayConfig,
+    output_path: Path,
+    lineup: str,
+    scale: int = 2,
+    view: str = "art",
+    max_seconds: int = 20,
+) -> Path:
+    """Write an animated GIF of one line-up ("working idle alert done") at the herd's fps.
+
+    Plays until every deer's loop lines up again (the least common multiple of their lengths),
+    at most `max_seconds`; every deer starts at tick 0.
+    """
+    return _herd_gif(_Decoder(art_bytes, display), output_path, lineup, scale, view, max_seconds)
+
+
+def _herd_gif(decoder: _Decoder, output_path: Path, text: str, scale: int, view: str, max_seconds: int) -> Path:
+    _check_view(view)
+    pil = pil_image()
+    if scale < 1:
+        raise ArtError(f"GIF scale must be a whole number of at least 1, got {scale}")
+    display = decoder.display
+    info, sprites = _herd_of(decoder)
+    lineup = parse_lineup(text, info)
+    footprint = _viewed(footprint_mask(display, display.safe_box, display.prism_footprint.corner_radius),
+                        display, view)
+    period = 1
+    for slot, state in enumerate(lineup):
+        if state is not None:
+            period = math.lcm(period, len(info.sequence(info.slots[slot][0], state)))
+    ticks = max(1, min(period, max_seconds * info.fps))
+    frames: list[PilImage] = []
+    rendered: dict[bytes, PilImage] = {}
+    for tick in range(ticks):
+        grid = compose_herd(info, sprites, lineup, tick, display)
+        key = grid.tobytes()
+        if key not in rendered:
+            frame = _viewed(_rgb_grid(grid), display, view)
+            rendered[key] = _masked(frame, footprint, scale).quantize(
+                colors=256, method=pil.Quantize.MEDIANCUT, dither=pil.Dither.NONE
+            )
+        frames.append(rendered[key])
+    centis = [((tick + 1) * 100) // info.fps - (tick * 100) // info.fps for tick in range(ticks)]
+    durations = [max(1, value) * 10 for value in centis]
+    save_atomic(frames[0], output_path, "GIF", save_all=True, append_images=frames[1:],
+                duration=durations, loop=0, disposal=1, optimize=False)
+    log.info("herd GIF of %r written to %s (%d ticks)", text, output_path, ticks)
+    return output_path
+
+
 # ---------------------------------------------------------------- command line
 
 def _parser() -> argparse.ArgumentParser:
@@ -381,6 +626,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--view", choices=VIEWS, default="art",
                         help="art: upright, as a calibrated prism shows it (default); "
                              "panel: display.orientation applied, as the bare LCD shows it")
+    parser.add_argument("--herd", action="store_true",
+                        help="write the herd sheet (default: build/preview/<blob>_herd.png) instead of the mood sheet")
+    parser.add_argument("--herd-gif", metavar="LINE-UP",
+                        help='also write an animated GIF of one herd line-up, e.g. "working idle alert done"')
     return parser
 
 
@@ -398,6 +647,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         mood: Optional[str] = args.mood
         decoder = _Decoder(data, config.display)
         view: str = args.view
+        herd_gif: Optional[str] = args.herd_gif
+        if args.herd or herd_gif is not None:
+            herd_output: Path = (args.output if args.output is not None
+                                 else repo_root() / "build" / "preview" / f"{blob.stem}_herd.png")
+            if args.herd:
+                _herd_sheet(decoder, herd_output, 6, 120, f"{blob} (herd)", view)
+                print(f"herd sheet: {herd_output}")
+            if herd_gif is not None:
+                name = "_".join(token.replace("-", "empty") for token in herd_gif.split()) or "empty"
+                gif_path = herd_output.with_name(f"{blob.stem}_herd_{name}.gif")
+                _herd_gif(decoder, gif_path, herd_gif, args.scale, view, 20)
+                print(f"herd GIF ({herd_gif}): {gif_path}")
+            return 0
         _sheet(decoder, output, [mood] if mood else None, 8, 120, str(blob), view)
         print(f"contact sheet: {output}")
         if args.gif:

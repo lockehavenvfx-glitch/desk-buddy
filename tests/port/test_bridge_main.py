@@ -1,6 +1,7 @@
 """The Windows launcher: upstream's bridge built with fakes and served on an ephemeral port."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import os
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 from deskbuddy.bridge_main import UPSTREAM_LOGGER, PORT_LOGGER, build, redirect_missing_streams
-from deskbuddy.config import load_app_config
+from deskbuddy.config import HerdConfig, load_app_config, load_herd
 from deskbuddy.contracts import LINK_FAKE, BoardLink, LineCallback, ReadyCallback
 from deskbuddy.fakes import FakeSoundPlayer
 from deskbuddy.paths import HOME_ENV, RuntimePaths
@@ -90,7 +91,7 @@ class LauncherTest(unittest.TestCase):
                         handler.close()
         self._loggers[1].setLevel(self._level_before)
 
-    def start(self, with_sounds: bool = True) -> None:
+    def start(self, with_sounds: bool = True, herd: Optional[HerdConfig] = None) -> None:
         if with_sounds:
             write_silent_wav(self.paths.sounds_dir / "needs_you_c.wav", seconds=0.5)
             self.paths.sounds_json.write_text(
@@ -101,7 +102,9 @@ class LauncherTest(unittest.TestCase):
         self.link = StubLink()
         link: BoardLink = self.link
         self.player = FakeSoundPlayer(self.paths.sounds_dir)
-        server, buddy, module = build(load_app_config(), self.paths, link, self.player, NullWatcher(), port=0)
+        server, buddy, module = build(
+            load_app_config(), self.paths, link, self.player, NullWatcher(), port=0, herd=herd
+        )
         self.buddy = buddy
         self.module = module
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -138,6 +141,38 @@ class LauncherTest(unittest.TestCase):
         self.assertTrue(data["device"])
         self.assertEqual(data["link"], LINK_FAKE)
         self.assertEqual(data["focus"]["claude_in_front"], False)
+
+    def test_herd_line_and_status(self) -> None:
+        herd = dataclasses.replace(load_herd(), enabled=True)
+        self.start(herd=herd)
+        empty = "g " + " ".join(["-"] * len(herd.slots))
+        self.assertTrue(wait_until(lambda: empty in self.link.snapshot()), self.link.snapshot())
+        hook = {"hook_event_name": "UserPromptSubmit", "session_id": "abcdef123456", "cwd": "C:/x y"}
+        status, _ = self.request("POST", "/hook", json.dumps(hook).encode("utf-8"))
+        self.assertEqual(status, 204)
+        working = "g " + " ".join(["working"] + ["-"] * (len(herd.slots) - 1))
+        self.assertTrue(wait_until(lambda: working in self.link.snapshot()), self.link.snapshot())
+        status, body = self.request("GET", "/status")
+        data = json.loads(body)
+        self.assertEqual(list(data)[-1], "herd")
+        self.assertEqual(data["herd"][0], {"session": "abcdef12", "state": "working"})
+        self.assertEqual(data["herd"][1:], [None] * (len(herd.slots) - 1))
+        # on_ready (board resync) resends upstream's state and then the herd line.
+        before = len(self.link.snapshot())
+        assert self.link.on_ready is not None
+        self.link.on_ready()
+        resent = [line for line in self.link.snapshot()[before:] if not line.startswith("h ")]
+        self.assertIn("s working", resent)
+        self.assertEqual(resent[-1], working)
+
+    def test_herd_disabled_sends_no_g_line(self) -> None:
+        self.start(herd=dataclasses.replace(load_herd(), enabled=False))
+        hook = {"hook_event_name": "UserPromptSubmit", "session_id": "abcdef123456", "cwd": "C:/x y"}
+        self.request("POST", "/hook", json.dumps(hook).encode("utf-8"))
+        self.assertTrue(wait_until(lambda: "s working" in self.link.snapshot()))
+        status, body = self.request("GET", "/status")
+        self.assertEqual(json.loads(body)["herd"], [])
+        self.assertFalse([line for line in self.link.snapshot() if line.startswith("g")])
 
     def test_sound_play_reaches_the_sound_player(self) -> None:
         self.start()

@@ -33,11 +33,11 @@ from deskbuddy.flash import (
     FlashFiles,
     Runner,
     build_firmware,
+    check_art_file,
     console_write,
     read_layout,
     resolve_art,
     run_streaming,
-    validate_art,
 )
 from deskbuddy.wifi_setup import load_runtime_config
 
@@ -279,9 +279,12 @@ def _run(options: OtaOptions, config: AppConfig, deps: OtaDeps) -> None:
     if options.want_art:
         art_path = resolve_art(None, config, files.repo)
         layout = read_layout(files.partitions_csv, config.art.partition_name)
-        blob = validate_art(art_path, config, layout.art)
+        checked = check_art_file(art_path, config, layout.art)
         art = _read(art_path, "art blob")
-        echo(f"Art OK: {art_path} ({blob.total_bytes:,} bytes, {blob.frame_count:,} frames)")
+        blob = checked.blob
+        herd = checked.herd
+        herd_note = "" if herd is None else f"; herd {herd.total_bytes:,} bytes, {herd.frame_count:,} sprites"
+        echo(f"Art OK: {art_path} ({checked.total_bytes:,} bytes, {blob.frame_count:,} frames{herd_note})")
     port = config.device.wifi.ota_port
     address = deps.resolve(host, port)
     client = OtaClient(address, port, token)

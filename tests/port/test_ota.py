@@ -11,11 +11,13 @@ from pathlib import Path
 from typing import Mapping, Optional, Sequence
 from urllib.parse import parse_qs, urlparse
 
+from deskbuddy.art.herdbin import join_art
 from deskbuddy.config import AppConfig, load_app_config
 from deskbuddy.flash import FlashFiles, RunResult
 from deskbuddy.ota import OtaDeps, OtaOptions, OtaTiming, run_ota
 from deskbuddy.wifi_setup import save_runtime_config
 from tests.contracts.support import write_display_yaml
+from tests.contracts.test_herd import tiny_herd
 from tests.port.test_flash import CSV, make_blob
 
 TOKEN = "feedfacecafe0123456789ab"
@@ -225,6 +227,19 @@ class OtaTests(unittest.TestCase):
         self.art_path.write_bytes(make_blob(self.config.display.pixel_count + 1))
         self.assertEqual(self.run_ota(art=True), 1)
         self.assertEqual(self.state.tokens_seen, [], "nothing reached the board")
+        self.assertIn("not a valid art blob", self.output)
+
+    def test_art_with_a_herd_is_sent_whole(self) -> None:
+        joined = join_art(self.art, tiny_herd())
+        self.art_path.write_bytes(joined)
+        self.assertEqual(self.run_ota(art=True), 0)
+        self.assertEqual(self.state.art, joined)
+        self.assertIn("herd", self.output)
+
+    def test_garbage_after_the_blob_is_never_sent(self) -> None:
+        self.art_path.write_bytes(self.art + b"\x00\x00\x00\x00junk")
+        self.assertEqual(self.run_ota(art=True), 1)
+        self.assertEqual(self.state.posts, [])
         self.assertIn("not a valid art blob", self.output)
 
     def test_art_bigger_than_board_room(self) -> None:

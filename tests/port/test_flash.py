@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
+from deskbuddy.art.herdbin import join_art
 from deskbuddy.art.lumpbin import build_blob, encode_frame
 from deskbuddy.config import AppConfig, SerialConfig
 from deskbuddy.contracts import PortInfo, SequenceInfo, SequenceKind
@@ -24,6 +25,7 @@ from deskbuddy.flash import (
     FlashFiles,
     FlashOptions,
     RunResult,
+    check_art_file,
     check_plan_files,
     flash_size_bytes,
     parse_options,
@@ -33,6 +35,7 @@ from deskbuddy.flash import (
     validate_art,
 )
 from tests.contracts.support import small_config
+from tests.contracts.test_herd import tiny_herd
 
 # Deliberately different from firmware/partitions_lump.csv.
 CSV = """# Name, Type, SubType, Offset, Size
@@ -253,6 +256,52 @@ class ArtValidationTests(FlashTestCase):
         with self.assertRaises(ArtFormatError) as caught:
             validate_art(wrong, self.config, self.layout.art)
         self.assertIn(str(self.config.display.pixel_count), str(caught.exception))
+
+    def test_blob_with_a_herd_section(self) -> None:
+        lump = make_blob(self.config.display.pixel_count)
+        joined = join_art(lump, tiny_herd())
+        self.art.write_bytes(joined)
+        checked = check_art_file(self.art, self.config, self.layout.art)
+        self.assertEqual(checked.total_bytes, len(joined))
+        self.assertIsNotNone(checked.herd)
+        self.assertEqual(checked.blob.total_bytes, len(lump))
+        self.assertIn("herd", checked.describe())
+        self.assertEqual(validate_art(self.art, self.config, self.layout.art).frame_count, 1)
+        self.assertEqual(self.run_flash(art=self.art), 0)
+        self.assertIn("sprites", "\n".join(self.lines))
+
+    def test_plain_blob_has_no_herd(self) -> None:
+        checked = check_art_file(self.art, self.config, self.layout.art)
+        self.assertIsNone(checked.herd)
+        self.assertNotIn("herd", checked.describe())
+
+    def test_garbage_after_the_blob_is_rejected(self) -> None:
+        lump = make_blob(self.config.display.pixel_count)
+        for tail in (b"\x00\x00\x00\x00junk", b"\xff\xffHURD" + tiny_herd()[4:], tiny_herd()[:-1]):
+            self.art.write_bytes(lump + tail)
+            with self.assertRaises(ArtFormatError):
+                check_art_file(self.art, self.config, self.layout.art)
+        self.art.write_bytes(join_art(lump, tiny_herd()[:-1]))
+        with self.assertRaises(ArtFormatError):
+            validate_art(self.art, self.config, self.layout.art)
+
+    def test_herd_counts_towards_the_partition(self) -> None:
+        low, high = 1, ART_SIZE        # the most frames whose blob still fits the partition
+        while low < high:
+            middle = (low + high + 1) // 2
+            if len(make_blob(self.config.display.pixel_count, frames=middle)) <= ART_SIZE:
+                low = middle
+            else:
+                high = middle - 1
+        lump = make_blob(self.config.display.pixel_count, frames=low)
+        self.assertLessEqual(len(lump), ART_SIZE, "the blob alone fits")
+        joined = join_art(lump, tiny_herd())
+        self.assertGreater(len(joined), ART_SIZE)
+        self.art.write_bytes(joined)
+        with self.assertRaises(ArtBudgetExceeded) as caught:
+            check_art_file(self.art, self.config, self.layout.art)
+        self.assertEqual(caught.exception.actual_bytes, len(joined))
+        self.assertIn(f"over by {len(joined) - ART_SIZE:,}", str(caught.exception))
 
     def test_oversized_blob_never_reaches_the_runner(self) -> None:
         big = self.root / "big.bin"

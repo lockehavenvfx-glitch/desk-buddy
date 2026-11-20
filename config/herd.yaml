@@ -18,10 +18,10 @@ herd:
   #   x: centre of the deer's frame, as a fraction of the panel width  (0 = left edge)
   #   y: bottom of the deer's frame, as a fraction of the panel height (1 = bottom edge)
   slots:
-    - {layer: front,  x: 0.30, y: 1.00}
-    - {layer: front,  x: 0.72, y: 1.00}
-    - {layer: middle, x: 0.52, y: 0.74}
-    - {layer: back,   x: 0.28, y: 0.52}
+    - {layer: front,  x: 0.28, y: 1.00}
+    - {layer: front,  x: 0.68, y: 1.00}
+    - {layer: middle, x: 0.62, y: 0.64}
+    - {layer: back,   x: 0.30, y: 0.50}
   # Which animation (from the art manifest) each per-deer state plays.
   #   idle     session exists, nothing happening      working  session is busy
   #   alert    session needs you                      done     session just finished

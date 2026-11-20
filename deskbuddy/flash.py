@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Generator, Mapping, Optional, Sequence
 
+from deskbuddy.art.herdbin import HerdBlobInfo, parse_herd, split_art
 from deskbuddy.art.lumpbin import parse_blob
 from deskbuddy.config import (
     AppConfig,
@@ -74,6 +75,8 @@ __all__ = [
     "BannerReader",
     "read_layout",
     "plan_flash",
+    "ArtFileInfo",
+    "check_art_file",
     "validate_art",
     "resolve_art",
     "check_plan_files",
@@ -327,8 +330,31 @@ def resolve_art(override: Optional[Path], config: AppConfig, repo: Path) -> Path
     return repo / config.art.output_for(config.art.active)
 
 
+@dataclass(frozen=True)
+class ArtFileInfo:
+    """A checked art file: the LUMP blob, the herd section after it (if any), the file size."""
+
+    blob: BlobInfo
+    herd: Optional[HerdBlobInfo]
+    total_bytes: int
+
+    def describe(self) -> str:
+        """E.g. "3,155,118 bytes, 248 frames, 10 moods" plus the herd part when there is one."""
+        text = f"{self.total_bytes:,} bytes, {self.blob.frame_count:,} frames, {len(self.blob.moods)} moods"
+        if self.herd is not None:
+            text += (f"; herd {self.herd.total_bytes:,} bytes, {self.herd.frame_count:,} sprites, "
+                     f"{len(self.herd.slots)} slots")
+        return text
+
+
 def validate_art(path: Path, config: AppConfig, partition: Partition) -> BlobInfo:
-    """Read and fully check an art blob against the panel, the budget and the partition."""
+    """Read and fully check an art file; the LUMP blob's info (see check_art_file)."""
+    return check_art_file(path, config, partition).blob
+
+
+def check_art_file(path: Path, config: AppConfig, partition: Partition) -> ArtFileInfo:
+    """Read and fully check an art file (a LUMP blob, optionally followed by a herd section)
+    against the panel, the budget and the partition. The whole file counts towards both limits."""
     try:
         data = path.read_bytes()
     except OSError as exc:
@@ -350,12 +376,15 @@ def validate_art(path: Path, config: AppConfig, partition: Partition) -> BlobInf
             )
     display = config.display
     try:
-        return parse_blob(data, display.pixel_count)
+        lump, herd = split_art(data, display.pixel_count)
+        blob = parse_blob(lump, display.pixel_count)
+        herd_info = None if herd is None else parse_herd(herd)
     except ArtFormatError as exc:
         raise ArtFormatError(
             f"{path} is not a valid art blob for this {display.width}x{display.height} panel "
             f"({display.pixel_count:,} pixels per frame): {exc}"
         ) from exc
+    return ArtFileInfo(blob=blob, herd=herd_info, total_bytes=size)
 
 
 def check_plan_files(plan: FlashPlan, layout: FlashLayout, config: AppConfig) -> tuple[int, ...]:
@@ -571,10 +600,10 @@ def _flash_on(
     art: Optional[Path] = None
     if mode in (MODE_FULL, MODE_ART):
         art = resolve_art(options.art, config, files.repo)
-        info = validate_art(art, config, layout.art)
+        checked = check_art_file(art, config, layout.art)
         echo(
-            f"Art OK: {art} ({info.total_bytes:,} bytes, {info.frame_count:,} frames, "
-            f"{len(info.moods)} moods; {layout.art.name} partition {layout.art.size:,} bytes at "
+            f"Art OK: {art} ({checked.describe()}; "
+            f"{layout.art.name} partition {layout.art.size:,} bytes at "
             f"{_hex(layout.art.offset)}, budget {config.art.budget_bytes:,})"
         )
     restore = options.restore

@@ -299,6 +299,166 @@ static void runDemo(uint32_t now) {
   demoNext = now + s.ms;
 }
 
+// ===================== the herd (port only; docs/PROTOCOL.md section 8) =====================
+// One deer per Claude Code session, each looping its own state, drawn as transparent sprites over
+// the plain background, back to front. The sprites are a "HERD" v1 section stored in the art
+// partition directly after the LUMP blob, padded with 0xFF to a 4-byte boundary (layout:
+// deskbuddy/art/herdbin.py). Upstream firmware never looks past the blob. No section, or a bad
+// one, simply means no herd: the full-frame player is untouched. With at least minDeer slots
+// filled (and not in demo) the herd is drawn instead of the full frame; the player keeps running
+// underneath, so the full-frame view carries on correctly when the herd goes away.
+constexpr int HERD_MAX_LAYERS = 4, HERD_MAX_SLOTS = 8, HERD_MAX_STATES = 8;   // = herdbin.py
+struct Herd {
+  uint8_t fps = 0, minDeer = 0, nLayers = 0, nSlots = 0, nStates = 0; uint16_t nFrames = 0, key = 0;
+  uint8_t slotLayer[HERD_MAX_SLOTS]; int16_t slotX[HERD_MAX_SLOTS], slotY[HERD_MAX_SLOTS];
+  uint8_t order[HERD_MAX_SLOTS];                 // slot indices in draw order: by layer, then slot
+  String stateName[HERD_MAX_STATES];
+  uint16_t len[HERD_MAX_LAYERS][HERD_MAX_STATES]; const uint8_t* seq[HERD_MAX_LAYERS][HERD_MAX_STATES];  // in place, in the partition
+  const uint8_t* offsets = nullptr; const uint8_t* data = nullptr;
+  bool ok = false;
+} H;
+static int8_t herdState[HERD_MAX_SLOTS];         // state index per slot, -1 = empty
+static uint32_t herdStart[HERD_MAX_SLOTS];       // millis() when the slot's state last changed
+static int32_t herdShown[HERD_MAX_SLOTS];        // frame drawn per slot last time (-1 empty, -2 = redraw)
+
+// Where the LUMP blob ends: the last frame's start plus its runs up to DISPLAY_PIXELS (the port's
+// baker stores frames back to back, so the largest offset is the last frame). 0 = can't tell.
+static size_t lumpEnd() {
+  const uint8_t* end = art + artSize;
+  uint32_t last = 0;
+  for (int f = 0; f < A.nFrames; f++) last = max(last, rd32(A.offsets + 4 * f));   // each < end - A.data (parseAnim)
+  const uint8_t* p = A.data + last;
+  for (int i = 0; i < DISPLAY_PIXELS; ) {
+    if (size_t(end - p) < 3 || !p[0] || i + p[0] > DISPLAY_PIXELS) return 0;    // cut short, zero run, overshoot
+    i += p[0]; p += 3;
+  }
+  return size_t(p - art);
+}
+// Same rule as parseAnim: every read bounds-checked against the partition, any doubt = no herd.
+static bool parseHerd() {
+  H.ok = false;
+  size_t at = lumpEnd();
+  if (!at || at > artSize) return false;
+  size_t start = (at + 3) & ~size_t(3);
+  if (start > artSize || artSize - start < 16) return false;
+  for (size_t i = at; i < start; i++) if (art[i] != 0xFF) return false;
+  const uint8_t* p = art + start; const uint8_t* end = art + artSize;
+  auto room = [&](size_t n) { return size_t(end - p) >= n; };
+  if (memcmp(p, "HERD", 4) != 0 || rd16(p + 4) != 1) return false;
+  H.fps = p[6]; H.minDeer = p[7]; H.nLayers = p[8]; H.nSlots = p[9]; H.nStates = p[10];
+  H.nFrames = rd16(p + 12); H.key = rd16(p + 14); p += 16;
+  if (!H.fps || !H.nFrames || H.nLayers < 1 || H.nLayers > HERD_MAX_LAYERS || H.nSlots < 1 || H.nSlots > HERD_MAX_SLOTS ||
+      H.nStates < 1 || H.nStates > HERD_MAX_STATES || H.minDeer < 1 || H.minDeer > H.nSlots) return false;
+  if (!room(size_t(H.nLayers) * 2)) return false;
+  for (int l = 0; l < H.nLayers; l++, p += 2) if (!p[0] || !p[1]) return false;       // cell w, h: draw needs only the sprite box
+  if (!room(size_t(H.nSlots) * 5)) return false;
+  for (int s = 0; s < H.nSlots; s++, p += 5) {
+    H.slotLayer[s] = p[0]; H.slotX[s] = int16_t(rd16(p + 1)); H.slotY[s] = int16_t(rd16(p + 3));
+    if (H.slotLayer[s] >= H.nLayers) return false;
+  }
+  for (int t = 0; t < H.nStates; t++) {
+    if (!room(1) || !room(1 + size_t(p[0]))) return false;
+    H.stateName[t] = rdStr(p);
+    for (int u = 0; u < t; u++) if (H.stateName[u] == H.stateName[t]) return false;
+  }
+  for (int l = 0; l < H.nLayers; l++) for (int t = 0; t < H.nStates; t++) {
+    if (!room(2)) return false;
+    H.len[l][t] = rd16(p); p += 2;
+    if (!H.len[l][t] || !room(size_t(H.len[l][t]) * 2)) return false;              // an empty sequence is refused
+    H.seq[l][t] = p; p += size_t(H.len[l][t]) * 2;
+    for (int k = 0; k < H.len[l][t]; k++) if (rd16(H.seq[l][t] + 2 * k) >= H.nFrames) return false;
+  }
+  if (!room(size_t(H.nFrames) * 4)) return false;
+  H.offsets = p; p += size_t(H.nFrames) * 4;
+  H.data = p;
+  const size_t dataRoom = size_t(end - H.data);
+  // walk every sprite once here, so drawing never needs a bounds check: header in the partition,
+  // runs 1..255 covering exactly w*h pixels, all inside the partition
+  for (int f = 0; f < H.nFrames; f++) {
+    size_t off = rd32(H.offsets + 4 * f);
+    if (off > dataRoom || dataRoom - off < 4) return false;
+    const uint8_t* q = H.data + off;
+    size_t left = dataRoom - off - 4; int wh = q[2] * q[3]; q += 4;
+    for (int got = 0; got < wh; got += q[0], q += 3, left -= 3)
+      if (left < 3 || !q[0] || got + q[0] > wh) return false;
+  }
+  int n = 0;                                     // draw order, back to front
+  for (int l = 0; l < H.nLayers; l++) for (int s = 0; s < H.nSlots; s++) if (H.slotLayer[s] == l) H.order[n++] = s;
+  for (int s = 0; s < HERD_MAX_SLOTS; s++) { herdState[s] = -1; herdShown[s] = -2; }
+  return H.ok = true;
+}
+static int herdCount() { int n = 0; for (int s = 0; s < H.nSlots; s++) n += herdState[s] >= 0; return n; }
+static bool herdView() { return H.ok && !demo && herdCount() >= H.minDeer; }
+static bool herdAllNight() {                     // every filled slot asleep (dims the backlight like the night mood)
+  if (!herdView()) return false;
+  for (int s = 0; s < H.nSlots; s++) if (herdState[s] >= 0 && H.stateName[herdState[s]] != "night") return false;
+  return true;
+}
+static void herdClear() { for (int s = 0; s < HERD_MAX_SLOTS; s++) { herdState[s] = -1; herdShown[s] = -2; } }
+// "g <t0> <t1> ...": every slot at once; "-" or a missing token empties a slot. Errors change nothing.
+// A slot keeping its state keeps its clock; a changed or newly filled slot starts from tick 0.
+static void herdCommand(const String& arg) {
+  if (!H.ok) { say("err no herd art"); return; }
+  auto token = [&](int& i, String& tok) {        // next space-separated word from i; false at the end
+    int len = arg.length(); while (i < len && isspace((unsigned char)arg[i])) i++;
+    int j = i; while (j < len && !isspace((unsigned char)arg[j])) j++;
+    tok = arg.substring(i, j); i = j; return tok.length() > 0;
+  };
+  int8_t want[HERD_MAX_SLOTS]; int n = 0; String tok;
+  for (int s = 0; s < HERD_MAX_SLOTS; s++) want[s] = -1;
+  if (arg != "off") {
+    for (int i = 0; token(i, tok); ) if (++n > H.nSlots) { say("err too many deer"); return; }   // counted before names are checked
+    n = 0;
+    for (int i = 0; token(i, tok); n++) {
+      if (tok == "-") continue;
+      for (int u = 0; u < H.nStates; u++) if (H.stateName[u] == tok) want[n] = u;
+      if (want[n] < 0) { say("err unknown herd state"); return; }
+    }
+  }
+  uint32_t now = millis();
+  for (int s = 0; s < H.nSlots; s++) if (want[s] != herdState[s]) { herdState[s] = want[s]; herdStart[s] = now; herdShown[s] = -2; }
+  say("ok herd n=%d", herdCount());
+}
+// Advance every slot's clock; true if any deer's frame differs from what is on screen.
+static int32_t herdFrameOf(int s, uint32_t now) {
+  if (herdState[s] < 0) return -1;
+  int l = H.slotLayer[s], t = herdState[s];
+  uint32_t period = 1000u * H.len[l][t], age = now - herdStart[s];   // one period = fps*len ticks = a whole number of loops
+  if (age >= period) { herdStart[s] += age - age % period; age %= period; }   // keeps age small: millis() wrap can't bite
+  return rd16(H.seq[l][t] + 2 * ((uint64_t(age) * H.fps / 1000) % H.len[l][t]));
+}
+static bool herdAdvance(uint32_t now) {
+  bool changed = false;
+  for (int s = 0; s < H.nSlots; s++) { int32_t f = herdFrameOf(s, now); if (f != herdShown[s]) { herdShown[s] = f; changed = true; } }
+  return changed;
+}
+// One sprite straight into fb: box at (ox + x, oy + y), runs of [count][rgb565 big-endian], the key
+// colour transparent, every pixel clipped to the panel. Bytes go in as stored (fb is byte-swapped
+// rgb565, see decodeFrame). No body tint. parseHerd checked every sprite, so no bounds checks here.
+static void herdSprite(uint16_t f, int ox, int oy, uint16_t* out) {
+  const uint8_t* p = H.data + rd32(H.offsets + 4 * f);
+  int x0 = ox + p[0], y0 = oy + p[1], w = p[2], h = p[3], wh = w * h; p += 4;
+  if (!wh || x0 >= DISPLAY_WIDTH || y0 >= DISPLAY_HEIGHT || x0 + w <= 0 || y0 + h <= 0) return;
+  int col = 0, row = 0;
+  for (int got = 0; got < wh; p += 3) {
+    int n = p[0]; got += n;
+    if (((p[1] << 8) | p[2]) == H.key) { col += n; row += col / w; col %= w; continue; }
+    uint16_t v = p[1] | (p[2] << 8);
+    for (; n > 0; n--) {
+      int x = x0 + col, y = y0 + row;
+      if (unsigned(x) < unsigned(DISPLAY_WIDTH) && unsigned(y) < unsigned(DISPLAY_HEIGHT)) out[y * DISPLAY_WIDTH + x] = v;
+      if (++col == w) { col = 0; row++; }
+    }
+  }
+}
+static void herdDraw() {                         // uses the frames herdAdvance just picked
+  uint16_t* out = (uint16_t*)fb.getBuffer();
+  uint16_t bg = sw16(lgfx::color565(DISPLAY_BG_R, DISPLAY_BG_G, DISPLAY_BG_B));
+  for (int i = 0; i < DISPLAY_PIXELS; i++) out[i] = bg;
+  for (int k = 0; k < H.nSlots; k++) { int s = H.order[k]; if (herdShown[s] >= 0) herdSprite(herdShown[s], H.slotX[s], H.slotY[s], out); }
+}
+// =================================== end of the herd ===================================
+
 // ---------- things he does on his own ----------
 static void autoBehaviour(uint32_t now) {
   if (demo || A.kind[curSeq] != LOOP || target != curMood) return;
@@ -318,7 +478,7 @@ static void autoBehaviour(uint32_t now) {
 static void backlight(uint32_t now) {
   static uint32_t last = 0; static float level = BL_DAY;
   if (now - last < 20) return; last = now;
-  bool night = A.kind[curSeq] == LOOP && A.moodName[curMood] == "night";
+  bool night = (A.kind[curSeq] == LOOP && A.moodName[curMood] == "night") || herdAllNight();
   level += ((night ? BL_NIGHT : BL_DAY) - level) * 0.04f;
   analogWrite(PIN_BL, int(level));
 }
@@ -405,6 +565,7 @@ static void runOffline(uint32_t now) {
     offline = true;
     ovWorking = ovWaiting = ovUnseen = 0; prepMode = false;
     goalR = 255; goalG = 122; goalB = 69;      // back to Tangerine (a usage or meeting colour would be stale)
+    herdClear();                               // port: the herd's sessions are stale too
   }
   if (!offline || demo) return;
   int want = moodIndex(nightNow(now) ? "night" : "idle");
@@ -519,6 +680,7 @@ static void handleLine(String ln, bool fromNet = false) {
   if (cmd == 'X') { tapPending = true; return; }     // pretend the glass was tapped (for testing)
   if (cmd == 'p') { prepMode = arg.toInt() != 0; say("ok prep=%d", prepMode ? 1 : 0); return; }   // meeting countdown running?
   if (cmd == '?') return reply();
+  if (cmd == 'g') return herdCommand(arg);       // port: the herd (PROTOCOL section 8)
   say("err unknown command");
 }
 static void pollSerial() {
@@ -702,6 +864,7 @@ void setup() {
     return;
   }
   Serial.printf("desk-buddy lump ready: %u moods, %u sequences, %u frames\n", A.nMoods, A.nSeqs, A.nFrames);
+  if (parseHerd()) Serial.printf("herd ready: %u layers, %u slots, %u states, %u frames\n", H.nLayers, H.nSlots, H.nStates, H.nFrames);
   randomSeed(esp_random());
   if (imuInit()) { xTaskCreatePinnedToCore(imuTask, "imu", 4096, nullptr, 2, nullptr, 0); Serial.println("imu ready"); }
   else Serial.println("imu not found");
@@ -741,12 +904,14 @@ void loop() {
   static uint32_t lastOverlayTick = 0;
   uint32_t overlayTick = now / 100;              // corner extras animate at ~10 fps
   bool ov = overlayVisible();
-  if (idx != lastFrame || (ov && overlayTick != lastOverlayTick)) {
+  bool herd = herdView();                          // port: the herd replaces the full frame (the player runs on underneath)
+  bool ovTicked = ov && overlayTick != lastOverlayTick;
+  if (herd ? (herdAdvance(now) || ovTicked) : (idx != lastFrame || ovTicked)) {
     lastOverlayTick = overlayTick;
-    decodeFrame(idx);
+    if (herd) herdDraw(); else { decodeFrame(idx); for (int s = 0; s < HERD_MAX_SLOTS; s++) herdShown[s] = -2; }
     if (ov) drawOverlay(now);
     fb.pushSprite(0, 0);
-    lastFrame = idx;
+    lastFrame = herd ? -1 : idx;                   // after the herd, the full frame is drawn afresh
     static uint32_t t0 = now; static int n = 0;
     if (++n, now - t0 >= 2000) { fps = n * 1000.f / (now - t0); n = 0; t0 = now; }
   }
