@@ -9,25 +9,64 @@ cd D:\repos\desk-buddy
 
 ## Status
 
-Checked on the real board on 2026-11-20 (COM3, CH343 bridge, through a USB-A to USB-C adapter):
+Checked on the real board on 2026-11-20 (Waveshare ESP32-S3-LCD-1.3-C on COM3, CH343 USB-serial
+bridge `1A86:55D3`, through a USB-A to USB-C adapter, Windows 10, Python 3.10.6):
 
 | Step | Run on the real board? | Result |
 |---|---|---|
-| Bake deer art | n/a (PC only) | 4 cycles, 2.78 MB of 12 MB, 64 colours |
-| Factory image backup | yes | `backups\factory_16MB_COM3_20261120.bin`, read once, not compared against a second read |
-| Flash (firmware + art) | yes | plain upload at 921600 worked first try; no BOOT button, no `--paced` |
-| Flash `--art-only` | yes | 2.78 MB in about 7 s |
+| Factory image backup | yes | `backups\factory_16MB_COM3_20261120.bin` (git-ignored, stays on the PC it was made on); read once, not compared against a second read |
+| Flash (firmware + art) | yes, many times | plain upload at 921600 works first try; no BOOT button, `--paced` never needed |
+| Flash `--art-only` | yes, many times | about 4 MB in 12 s |
 | Flash `--restore` (factory image) | no | |
-| Orientation calibration | yes | the default (upstream's setting) reads correctly; the safe-area inset is still an estimate |
-| Bridge as a scheduled task | yes, started by hand | connects over USB; start at logon and restart-on-failure not yet observed |
-| Hooks driving the board from Claude Code | yes | idle, working, alert, done followed on the board; real sessions drive it |
+| Orientation calibration | yes | the default (upstream's setting) reads correctly on the cube |
+| Bridge as a scheduled task | yes, started by hand | connects over USB; the flash tool's stop and restart works; start at logon after a reboot not yet observed |
+| Hooks driving the board | yes | real Claude Code sessions drive it; hooks were picked up by sessions that were already open |
+| The herd (one deer per session) | yes | nine deer, colours and transparency correct, each follows its own session |
 | Status line | command checked by hand | not yet seen inside a Claude Code session |
-| Wi-Fi setup | no | |
-| OTA update over Wi-Fi | no | |
+| Wi-Fi setup, OTA | no | |
 | Sounds (winsound) | no | installed muted (`"enabled": false` in `sounds.json`) |
 
-The bridge stack is also exercised with no board by `python -m deskbuddy.dry_run`,
-`tests\port\test_end_to_end.py`, and upstream's own bridge tests.
+Safe-area inset (12 px) and prism corner radius (18 px) in `config\display.yaml` are still
+estimates; nothing looked cut off, but they were never measured.
+
+## 0. Setting up on a new computer
+
+Everything needed is in the repo, including the deer frames (`art\deer\`). What is *not* in the
+repo, because it is per-machine: `.venv`, `.platformio`, `build\` (baked art, previews),
+`backups\` (the factory firmware image), and the runtime folder `%USERPROFILE%\.desk-buddy`.
+
+```powershell
+git clone <your repo URL> D:\repos\desk-buddy     # any folder works, spaces in the path included
+cd D:\repos\desk-buddy
+git checkout windows-port
+powershell -ExecutionPolicy Bypass -File .\setup_windows.ps1
+```
+
+The script creates `.venv`, installs the Python packages, runs the contract tests, lists the
+serial ports, and prints the remaining commands (bake, flash, bridge, hooks). It writes nothing
+outside the repo.
+
+Things to know when moving:
+
+- **The board keeps what was flashed.** If you carry the same board over, it already has the
+  firmware and art; you only need steps 6 and 7 (bridge and hooks) on the new PC. Reflash only
+  after changing art, `config\herd.yaml`, or `display.orientation`.
+- **The COM number will differ.** Nothing stores it; the board is found by USB id. If the new PC
+  shows no port for the board, install the WCH CH343 driver (CH343SER) and check the
+  troubleshooting section.
+- **Python 3.10 or newer**, and Git for Windows, are the only prerequisites. PlatformIO is
+  installed into `.venv` and keeps its 1 to 2 GB of toolchains in `.platformio` inside the repo.
+- **The bridge runs from this folder.** The scheduled task uses an editable install, so the
+  repo must stay where it was when `service_install` ran. After moving the folder, run
+  `python -m deskbuddy.service_install` again.
+- **Hooks are per Windows user.** `python -m deskbuddy.hooks` edits that user's
+  `%USERPROFILE%\.claude\settings.json` and makes a timestamped backup beside it.
+- **Leaving the old PC:** run `python -m deskbuddy.hooks --uninstall` and
+  `python -m deskbuddy.service_install --uninstall` there, or its Claude Code sessions will keep
+  posting to a bridge that no longer has a board (harmless, but each hook then costs about
+  0.4 s in the background). Copy `backups\` by hand if you want the factory image on the new PC.
+- **Settings worth carrying by hand** from `%USERPROFILE%\.desk-buddy`: `config.json` (calendar,
+  Slack, Wi-Fi pairing token) and `sounds.json`. Never commit `config.json`.
 
 ## 1. Prerequisites
 
@@ -212,12 +251,25 @@ still count every session. `GET /status` has a `herd` array: one entry per slot,
 | `layers` | depth layers, back to front: `name`, `scale` (of the full-size frame), `brightness` |
 | `slots` | where deer stand (`layer`, `x` centre, `y` bottom, as fractions of the panel); their count is the most deer shown |
 | `states` | which manifest animation each per-deer state plays |
+| `fill_to` | always show at least this many deer; a slot with no session gets a deer asleep on the ground (0 = only real sessions) |
+
+What a deer means, as set up now: **asleep** = no Claude Code session in that slot; **standing** =
+a session with nothing happening; **running** = a session that is working; **looking at you and
+nodding** = that session needs you; **antler toss** = it just finished (8 s). Deer that play the
+same cycle are out of step with each other (each slot starts its loop a fraction of the way in).
+
+The bridge only learns a session exists when it fires a hook, so a session that was open before
+the hooks were installed stays asleep until you next use it. A running deer goes back to
+standing after 8 minutes without events, and a session silent for 6 hours loses its deer.
+At most 12 slots (firmware array size `HERD_MAX_SLOTS`, also in `deskbuddy\art\herdbin.py` and
+`deskbuddy\config.py`).
 
 After changing it:
 
 - `slots`, `layers`, `states` (the animations) and `min_deer` are stored in the art, so re-bake
   (2.1) and send the art again (`deskbuddy.flash --art-only`, or `deskbuddy.ota --art`).
-- Restart the bridge task so it reads the file again (it reads `enabled` and the slot count):
+- Restart the bridge task so it reads the file again (it reads `enabled`, `fill_to` and the slot
+  count; `deskbuddy.flash` already stops and restarts it):
   `schtasks /End /TN DeskBuddyBridge` then `schtasks /Run /TN DeskBuddyBridge`.
 - Look before flashing: `.\.venv\Scripts\python.exe -m deskbuddy.art.preview --herd` (a sheet of
   example line-ups composited the way the board draws them; `--herd-gif "working idle alert"`

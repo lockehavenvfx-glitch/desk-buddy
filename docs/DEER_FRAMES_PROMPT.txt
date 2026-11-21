@@ -9,6 +9,21 @@ pipeline that shrinks, colour-reduces and bakes these PNGs for the board. Your j
 to deliver clean PNG sequences into the folders below and report what you delivered.
 Do not edit anything else in D:\repos\desk-buddy.
 
+LESSONS FROM THE FIRST TWO DELIVERIES (2026-11-20) - read these first
+- The delivered set has five cycles: idle, needs_you, run, done, sleep. A re-render should keep
+  those folder names so nothing else has to change.
+- Rendering at the authored 30 fps is fine. Say the rate in the report; the pipeline resamples.
+- Biggest remaining improvement: frame every cycle from ONE shared origin (for example the
+  standing deer's hooves at a fixed point), not each cycle centred on its own extent. The second
+  delivery's `done` sat 63 px (of 720) left of idle and had to be shifted in the manifest;
+  `run` and `sleep` are also centred on their own.
+- The display now usually shows a herd of nine small deer (about 70 to 110 px cells) rather than
+  one large one, so silhouette and a few strong tones matter even more than before. Thin antler
+  tines and small face detail mostly disappear at that size.
+- `sleep` is used for every slot with no session, so several are on screen at once. A visible
+  slow breath (a few pixels at 720) would stop it reading as a still.
+- Flat toon shading worked very well: five cycles bake to about 3 MB of the 12 MB budget.
+
 WHAT TO DELIVER
 Two cycles are required. Three more are optional; deliver them only if they are cheap to
 make from animation that already exists.

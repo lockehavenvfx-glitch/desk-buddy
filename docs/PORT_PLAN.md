@@ -292,12 +292,81 @@ and within the partition from `partitions_lump.csv`).
 6. **Mood names vs. the brief.** `states.yaml` uses the real mood names; the README maps the
    brief's words to them.
 
-## 9. Milestones
+## 9. What bring-up taught us (2026-11-20)
+
+Everything above was written before the board was plugged in. What turned out to be true:
+
+**Hardware**
+- The board is a CH343 USB-serial bridge (`1A86:55D3`), not native USB. It enumerated through a
+  USB-A to USB-C adapter as "USB-Enhanced-SERIAL CH343 (COM3)" with the WCH driver. The COM
+  number did not change across resets.
+- Plain esptool (v5.6, stub loader, 921600 baud) connects and writes first try. No BOOT button,
+  no paced upload. macOS's dropped-bytes problem does not exist here. Full 16 MB read: 3 min 48 s;
+  1.1 MB firmware: 9 s; 4 MB art: 12 s.
+- Opening the port with DTR and RTS low does not reset the board.
+- Upstream's orientation (LovyanGFX rotation 4) is correct for this prism. It is now
+  `display.orientation` in YAML and reaches the firmware through the generated header.
+- A tinted patch in one corner of the picture was protective tape on the product, not software.
+- The factory firmware answers nothing on the command link, so "silent board" before the first
+  flash is normal.
+
+**Windows**
+- `bash` on PATH is the WSL launcher. Claude Code runs shell-form hooks under Git Bash if
+  installed, else PowerShell; the port sidesteps this with exec-form hooks (`command` = an
+  `.exe`, `args` = a list), which Claude Code 2.1.329 accepts and which already-open sessions
+  picked up without a restart.
+- A client that closes a socket with unread reply bytes makes Windows reset the connection.
+  Upstream's handler replies before it processes a hook, so that reset made the bridge drop
+  about 1 event in 6. `hook_client` now reads the reply to the end. (Two aborted connections
+  still appeared in `bridge.out` over an afternoon; not traced.)
+- Connecting to a closed localhost port takes about 2 s to be refused on Windows, so the hook
+  client caps its connect at 0.25 s.
+- `pythonw` has no stdout/stderr (`None`); upstream's bridge calls `sys.stderr.isatty()` at
+  import, so the launcher redirects both to `bridge.out` first. PowerShell cannot capture a
+  `pythonw` program's output even when it works; test such commands through a pipe from Python
+  or Git Bash.
+- Windows will not delete an open file. Upstream's bridge tests delete their `bridge.log` in
+  `setUp`; `tests/port/test_upstream_bridge.py` runs them unmodified by closing the log handler
+  first, and `tests/__init__.py` keeps plain discovery away from `tests/test_bridge.py`.
+- Task Scheduler reports a task stopped about 250 ms before its processes exit, so `stop` waits
+  1.5 s before the COM port is assumed free. `schtasks` output is parsed in English.
+- winsound: purging a playing sound takes 40 to 80 ms, so a new sound simply replaces the old
+  one; volume is done by caching a sample-scaled copy of the WAV.
+
+**Art**
+- Flat toon-shaded deer bake to about 3 MB for five cycles at the full 64-colour palette; the
+  ladder never had to step down. The budget is not the constraint; legibility at 240 px is.
+- Renders arrive at 30 fps and the baker resamples them; the manifest must say the real rate.
+- Cycles that are each centred on their own extent make the deer jump between states. The
+  manifest's per-animation `offset` fixes that; `done` needed `[63, 0]`, found by matching its
+  first frame to idle's (99% overlap), not from the renderer's own estimate (85).
+- The firmware's body tint would recolour pink/magenta/purple, and counts many browns once they
+  are dimmed, so deer art is flashed with `ART_BODY_TINT 0`. The usage-colour feature is
+  therefore inert with deer art.
+- The firmware needs all ten mood names in the blob; missing transitions and events are safe.
+
+**The herd** (added after bring-up, not in the original brief)
+- One deer per Claude Code session on depth layers: `config/herd.yaml`, a `HERD` v1 sprite
+  section stored after the LUMP blob, a `g` board command, a compositor in `main.cpp`, and
+  `deskbuddy/herd.py` beside the unmodified upstream bridge. PROTOCOL.md section 8.
+- This is where the firmware stops being a small patch on upstream: about 170 lines in one
+  delimited block plus five one-line hooks.
+- Nine sprites at 24 fps drew without complaint on the ESP32-S3.
+
+**Process**
+- Tests that read the owner-editable YAML (`config/states.yaml`, `config/herd.yaml`) broke every
+  time the owner changed a mapping. They now use frozen copies in `tests/contracts/fixtures/`.
+  Only tests about the real files' validity may read the real files.
+- Contract mixins written before any implementation existed held up; the two contract changes
+  made afterwards (orientation, manifest offset) were both small and came from the owner.
+
+## 10. Milestones
 
 | Phase | Output | Review gate |
 |---|---|---|
 | 0 | this file | done |
 | 1 | CLAUDE.md conventions, `deskbuddy/contracts.py`, `config/*.yaml`, `tests/contracts/`, `docs/PROTOCOL.md` | review 1 |
 | 2 | packages A to H | review 2 |
-| 3 | deer manifest, bake, preview | needs the PNG folders |
-| 4 | bring-up with the board | review 3 |
+| 3 | deer manifest, bake, preview | done: five cycles in `art/deer` |
+| 4 | bring-up with the board | done 2026-11-20 (README_WINDOWS.md status table) |
+| 5 | the herd | done 2026-11-20 |

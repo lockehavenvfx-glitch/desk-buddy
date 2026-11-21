@@ -1,7 +1,37 @@
 # desk-buddy (Windows port)
 
-Fork of joebentham/desk-buddy. Upstream is macOS-only on the host side; this branch adds a
-Windows host and a deer character. Read `docs/PORT_PLAN.md` first, then `docs/PROTOCOL.md`.
+Fork of joebentham/desk-buddy. Upstream is macOS-only on the host side; this branch
+(`windows-port`) adds a Windows host, a deer character, and "the herd": one deer per Claude Code
+session on the prism display.
+
+Read in this order: `docs/README_WINDOWS.md` (how to run it, and the status table of what has
+been proven on real hardware), `docs/PORT_PLAN.md` (design, and section 9 for what bring-up
+taught us), `docs/PROTOCOL.md` (every message between hooks, bridge and board; section 8 is the
+herd).
+
+## Where things stand
+
+- Working end to end on the owner's PC since 2026-11-20: firmware and deer art on the board,
+  the bridge as scheduled task `DeskBuddyBridge`, hooks in `~/.claude/settings.json`.
+- On a new machine: `setup_windows.ps1`, then README_WINDOWS.md section 0.
+- Not yet tried on hardware: Wi-Fi setup, OTA, `flash --restore`, sounds (installed muted),
+  start-at-logon after a reboot.
+- Stubbed on purpose: the Claude desktop app watcher (`NullWatcher`), tap gags and `/play`
+  animations (deer art has no events), `meeting` and `letter` art.
+
+## The live system (read before running anything)
+
+- A bridge may be running from this very folder (editable install), on `127.0.0.1:47823`, holding
+  the board's COM port, driven by the owner's real Claude Code sessions, including yours: your
+  own hooks fire as you work. Check with `Invoke-RestMethod http://127.0.0.1:47823/status`.
+- Python edits under `deskbuddy/` reach the live bridge only when the task restarts.
+  `python -m deskbuddy.flash` stops and restarts it; nothing else should.
+- Never open the COM port, bind port 47823, or touch `%USERPROFILE%\.desk-buddy` or
+  `%USERPROFILE%\.claude` from tests or experiments. Use `python -m deskbuddy.dry_run`
+  (fake board, temp folders, free port).
+- Flashing is the owner's call. `--dry-run` first; one attempt; no retry loops.
+- After changing art, `config/herd.yaml` layers/slots/states, or `config/states.yaml`: re-bake
+  and `flash --art-only`. After changing firmware or `display.orientation`: full flash.
 
 ## Ground rules
 
@@ -9,14 +39,24 @@ Windows host and a deer character. Read `docs/PORT_PLAN.md` first, then `docs/PR
   `tests/test_bridge.py`, `tests/test_lumpbar_frames.py`, `README.md`. The single exception is
   `firmware/src/main.cpp` (work package H only). New code goes in `deskbuddy/`, `config/`,
   `art/deer/`, `docs/`, `tests/contracts/`, `tests/port/`.
-- **Contracts are fixed.** `deskbuddy/contracts.py`, `deskbuddy/errors.py`, `config/*.yaml`
-  key names and everything in `tests/contracts/` are owned by the main session. If a contract
+- **Contracts are fixed.** `deskbuddy/contracts.py`, `deskbuddy/errors.py`, `deskbuddy/config.py`,
+  `deskbuddy/fakes.py`, the two format oracles `deskbuddy/art/lumpbin.py` and
+  `deskbuddy/art/herdbin.py`, `config/*.yaml` key names and everything in `tests/contracts/`
+  are owned by the main session. If a contract
   looks wrong or unclear, stop and report it. Do not change it and do not work around it.
 - **No display or shot values in code.** Width, height, pixel count, fps, byte budgets,
   partition sizes and offsets, crop and safe-area numbers, colours, palette sizes: all come
-  from `config/display.yaml`, `config/states.yaml` or an art manifest, through
-  `deskbuddy.config`. `tests/port/test_no_hardcoded_display.py` scans for literals. A literal
+  from `config/display.yaml`, `config/states.yaml`, `config/herd.yaml` or an art manifest,
+  through `deskbuddy.config`. `tests/contracts/test_no_hardcoded_display.py` scans for literals.
+  The firmware gets them from `firmware/include/display_config.h`, generated at build time. A literal
   that only looks like one gets a trailing `# not-display: <reason>` comment.
+- **The YAML values are the owner's to change.** They edit mood mappings, herd layout and
+  brightness freely. Tests must not depend on what the real files currently say: bake and
+  bridge tests use the frozen copies in `tests/contracts/fixtures/`. Only tests about the real
+  files being valid may read them.
+- **The firmware is one upstream file.** Keep port changes to `main.cpp` small and delimited
+  (the herd is one marked block plus one-line hooks). `HERD_MAX_*` must match
+  `deskbuddy/art/herdbin.py` and `deskbuddy/config.py`.
 - **Windows first.** Nothing that runs on the PC may need bash, zsh, jq, or any Unix tool.
   `bash` on this machine's PATH is the WSL launcher; never call it.
 - Nothing outside the repo is written, except by the installers the user runs
@@ -101,7 +141,27 @@ Windows host and a deer character. Read `docs/PORT_PLAN.md` first, then `docs/PR
 ### Commands
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -t . -v     # whole suite
-.\.venv\Scripts\python.exe -m unittest tests.contracts -v            # contracts only
-.\.venv\Scripts\pyright.exe deskbuddy                                # type check
+.\.venv\Scripts\python.exe -m unittest discover -s tests -t .        # whole suite (about 2 min)
+.\.venv\Scripts\python.exe -m unittest discover -s tests\contracts -t .   # contracts only
+.\.venv\Scripts\pyright.exe deskbuddy                                # type check, strict
+.\.venv\Scripts\python.exe -m deskbuddy.dry_run                      # whole stack, fake board
+.\.venv\Scripts\python.exe -m deskbuddy.art.bake                     # art -> build\art\deer.bin
+.\.venv\Scripts\python.exe -m deskbuddy.art.preview --herd           # look before flashing
+.\.venv\Scripts\python.exe -m deskbuddy.flash --dry-run              # what a flash would do
 ```
+
+Run the suite with exactly that discover command: it is the one that runs upstream's bridge
+tests through the Windows wrapper. `python -m unittest tests.test_bridge` fails on Windows by
+design of upstream's test, not of the bridge.
+
+### Things that bit us (details in docs/PORT_PLAN.md section 9)
+
+- PowerShell 5.1 turns a native program's stderr into errors; pipe through `cmd /c "... 2>&1"`
+  when you need unittest's output. It also cannot capture output from `pythonw.exe`.
+- Editing tools may write CRLF. `firmware/src/main.cpp` and `platformio.ini` must stay LF
+  (`git diff --stat` should show only real changes). `core.autocrlf` is false in this repo.
+- An HTTP client must read the bridge's whole reply before closing, or Windows resets the
+  connection and the bridge drops the request.
+- PlatformIO needs `PLATFORMIO_CORE_DIR=<repo>\.platformio`; `deskbuddy.flash` and
+  `deskbuddy.ota` set it themselves.
+- Commit locally at milestones on `windows-port`; pushing is the owner's call.
