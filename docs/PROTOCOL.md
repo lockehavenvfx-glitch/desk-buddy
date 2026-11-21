@@ -273,6 +273,11 @@ The launcher (`deskbuddy.bridge_main`) runs a herd reporter beside upstream's `B
   one and `PostToolUse`, `PostToolUseFailure` or `PermissionDenied` removes it (matched by
   `agent_id` / `tool_use_id` when present, otherwise oldest first). So a session whose main
   reply has ended keeps a running deer while its subagents work, and during one long command.
+  Claude Code's `Stop` and `SubagentStop` events carry `background_tasks`, a list of
+  `{id, type: "subagent" | "shell", status, ...}`. When present it is authoritative: on `Stop`
+  the session's whole count is replaced by the listed tasks whose `status` is `running`; on
+  `SubagentStop` the task entries are replaced the same way, leaving out the agent that is
+  stopping. Background shell commands are therefore counted too.
   An entry not heard of for `herd.busy_timeout_minutes` (60) is dropped, since an interrupted
   call never reports its end. `SessionEnd` clears the session's entries. The port's hook
   installer registers `SubagentStart` and `SubagentStop` for this (fifteen events in all).

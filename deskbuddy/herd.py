@@ -43,6 +43,29 @@ class HerdBuddy(Protocol):
     def mood_locked(self, now: float) -> str: ...
 
 
+_ENUM_KEYS = ("type", "status", "kind", "state", "task_type")
+
+
+def _structure(value: object, depth: int = 0) -> str:
+    """The shape of a JSON value for the log: key names and types. Values are shown only for
+    short strings under a few enum-like keys (type, status, ...); never commands, paths or text."""
+    if isinstance(value, dict):
+        if depth >= 3:
+            return "{...}"
+        parts: list[str] = []
+        for key, item in sorted(cast("dict[str, object]", value).items()):
+            if key in _ENUM_KEYS and isinstance(item, str) and len(item) <= 24:   # not-display: longest value worth logging
+                parts.append(f"{key}={item!r}")
+            else:
+                parts.append(f"{key}:{_structure(item, depth + 1)}")
+        return "{" + ", ".join(parts) + "}"
+    if isinstance(value, list):
+        items = cast("list[object]", value)
+        shapes = sorted({_structure(item, depth + 1) for item in items[:8]})
+        return f"[{len(items)}: " + " | ".join(shapes) + "]"
+    return type(value).__name__
+
+
 class HerdReporter:
     """Assigns sessions to herd slots and keeps the board's `g` line up to date.
 
@@ -77,6 +100,7 @@ class HerdReporter:
         self._busy_lock = threading.Lock()
         self._in_flight: dict[str, dict[str, float]] = {}
         self._shapes: set[str] = set()
+        self._task_summary: dict[str, str] = {}
         self._anonymous = 0
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -190,19 +214,65 @@ class HerdReporter:
             if shape not in self._shapes and len(self._shapes) < MAX_LOGGED_SHAPES:
                 self._shapes.add(shape)
                 log.info("hook fields seen for %s", shape)       # names only, never values
+            if "background_tasks" in payload:
+                tasks_shape = f"{event} background_tasks: {_structure(payload['background_tasks'])}"
+                if tasks_shape not in self._shapes and len(self._shapes) < MAX_LOGGED_SHAPES:
+                    self._shapes.add(tasks_shape)
+                    log.info("hook structure seen for %s", tasks_shape)
             flights = self._in_flight.setdefault(sid, {})
             if event == "SubagentStart":
                 flights[self._key("agent", payload.get("agent_id"))] = now
             elif event == "SubagentStop":
                 self._finish(flights, "agent", payload.get("agent_id"))
+                self._take_task_list(sid, flights, payload, now, ended=payload.get("agent_id"))
+            elif event in ("Stop", "StopFailure"):
+                # The main reply is over, so no foreground call can still be open. If Claude
+                # Code says what is still running in the background, that list is the truth
+                # and replaces everything counted so far (this also clears what an earlier
+                # Esc left behind). Without a list, keep the count as it is.
+                if isinstance(payload.get("background_tasks"), list):
+                    flights.clear()
+                    self._take_task_list(sid, flights, payload, now, ended=None)
             elif event == "PreToolUse":
                 flights[self._key("tool", payload.get("tool_use_id"))] = now
             elif event in ("PostToolUse", "PostToolUseFailure", "PermissionDenied"):
                 self._finish(flights, "tool", payload.get("tool_use_id"))
             elif event == "SessionEnd":
                 flights.clear()
+                self._task_summary.pop(sid, None)
             if not flights:
                 self._in_flight.pop(sid, None)
+
+    def _take_task_list(self, sid: str, flights: dict[str, float], payload: Mapping[str, object],
+                        now: float, ended: object) -> None:
+        """Replace the session's background-task entries with Claude Code's own list.
+
+        `background_tasks` (on Stop and SubagentStop) has one item per background subagent or
+        shell command: {"id", "type": "subagent" | "shell", "status": "running", ...}. Only
+        running ones count. `ended` is the agent this very event says has stopped; it can
+        still be listed as running in its own stop event.
+        """
+        tasks = payload.get("background_tasks")
+        if not isinstance(tasks, list):
+            return
+        for key in [key for key in flights if key.startswith("task:")]:
+            del flights[key]
+        kinds: dict[str, int] = {}
+        for item in cast("list[object]", tasks):
+            if not isinstance(item, dict):
+                continue
+            task = cast("dict[str, object]", item)
+            ident, status, kind = task.get("id"), task.get("status"), task.get("type")
+            if status != "running" or not isinstance(ident, str) or not ident or ident == ended:
+                continue
+            flights[f"task:{ident}"] = now
+            flights.pop(f"agent:{ident}", None)          # the same agent, counted from its start event
+            label = kind if isinstance(kind, str) else "task"
+            kinds[label] = kinds.get(label, 0) + 1
+        summary = ", ".join(f"{count} {label}" for label, count in sorted(kinds.items())) or "nothing"
+        if self._task_summary.get(sid) != summary:
+            self._task_summary[sid] = summary
+            log.info("herd: %s has %s running in the background", sid[:SESSION_ID_CHARS], summary)
 
     def _key(self, kind: str, ident: object) -> str:
         if isinstance(ident, str) and ident:

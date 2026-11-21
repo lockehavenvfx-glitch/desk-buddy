@@ -235,6 +235,58 @@ class InFlightWork(HerdTestBase):
         self.hook(reporter, "SubagentStart", agent_id="agent-1")
         self.assertEqual(self.tokens(reporter)[:2], ["working", "night"])
 
+    # ---- Claude Code's own list of background tasks (on Stop and SubagentStop)
+
+    @staticmethod
+    def task(ident: str, kind: str = "subagent", status: str = "running") -> dict[str, object]:
+        return {"id": ident, "type": kind, "status": status, "description": "x"}
+
+    def test_stop_with_running_background_tasks_keeps_running(self) -> None:
+        reporter = self.finished_session()
+        self.hook(reporter, "Stop", background_tasks=[self.task("a1"), self.task("sh1", "shell")])
+        self.assertEqual(self.tokens(reporter)[0], "working")
+        self.assertEqual(reporter.in_flight(self.SID), 2)
+        self.hook(reporter, "Stop", background_tasks=[self.task("sh1", "shell")])
+        self.assertEqual(reporter.in_flight(self.SID), 1)
+        self.hook(reporter, "Stop", background_tasks=[])
+        self.assertEqual(self.tokens(reporter)[0], "idle")
+
+    def test_stop_list_replaces_what_was_counted(self) -> None:
+        reporter = self.finished_session()
+        self.hook(reporter, "PreToolUse", tool_use_id="left-open-by-esc")
+        self.hook(reporter, "SubagentStart", agent_id="a1")
+        self.hook(reporter, "SubagentStart", agent_id="gone-without-a-stop")
+        self.hook(reporter, "Stop", background_tasks=[self.task("a1")])
+        self.assertEqual(reporter.in_flight(self.SID), 1)        # a1 once, not twice; the rest dropped
+        self.hook(reporter, "SubagentStop", agent_id="a1", background_tasks=[self.task("a1")])
+        self.assertEqual(self.tokens(reporter)[0], "idle")       # an agent's own stop event may still list it
+
+    def test_only_running_tasks_count(self) -> None:
+        reporter = self.finished_session()
+        self.hook(reporter, "Stop", background_tasks=[self.task("a1", status="completed"),
+                                                      self.task("a2", status="failed"), "junk", {"id": 5}])
+        self.assertEqual(self.tokens(reporter)[0], "idle")
+
+    def test_subagent_stop_list_shows_the_shell_still_going(self) -> None:
+        reporter = self.finished_session()
+        self.hook(reporter, "SubagentStart", agent_id="a1")
+        self.hook(reporter, "SubagentStop", agent_id="a1",
+                  background_tasks=[self.task("a1"), self.task("sh1", "shell")])
+        self.assertEqual(reporter.in_flight(self.SID), 1)
+        self.assertEqual(self.tokens(reporter)[0], "working")
+
+    def test_stop_without_a_list_keeps_the_count(self) -> None:
+        reporter = self.finished_session()
+        self.hook(reporter, "SubagentStart", agent_id="a1")
+        self.hook(reporter, "Stop")                                # an older Claude Code: no list
+        self.assertEqual(self.tokens(reporter)[0], "working")
+
+    def test_listed_tasks_expire_too(self) -> None:
+        reporter = self.finished_session()
+        self.hook(reporter, "Stop", background_tasks=[self.task("sh1", "shell")])
+        self.clock.now += 61 * 60
+        self.assertEqual(self.tokens(reporter)[0], "idle")
+
     def test_bad_payloads_are_ignored(self) -> None:
         reporter = self.make()
         reporter.observe({})
