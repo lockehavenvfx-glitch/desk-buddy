@@ -18,7 +18,7 @@
 
 moods:
   idle:
-    animation: run     # owner's choice 2026-11-20: running is the default for now (was: idle)
+    animation: idle
   working:
     animation: run
   longhaul:

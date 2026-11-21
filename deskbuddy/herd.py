@@ -123,10 +123,10 @@ class HerdReporter:
     def line(self) -> str:
         """The full `g ...` line: one token per slot, `-` for an empty one."""
         tokens = [EMPTY_SLOT if entry is None else entry[1] for entry in self._snapshot()]
-        # herd.fill_to: keep at least that many deer on screen. Extra deer belong to no
-        # session; they are quiet (idle), or asleep with everyone else at night.
+        # herd.fill_to: keep at least that many deer on screen. A deer with no session is
+        # asleep on the ground, so standing and running always mean a real session.
         shown = sum(1 for token in tokens if token != EMPTY_SLOT)
-        filler = "night" if self._night else "idle"
+        filler = "night"
         for index, token in enumerate(tokens):
             if shown >= self._herd.fill_to:
                 break

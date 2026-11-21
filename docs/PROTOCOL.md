@@ -268,6 +268,8 @@ The launcher (`deskbuddy.bridge_main`) runs a herd reporter beside upstream's `B
   `alert` if the session's effective state is alert; `working` if working; `done` for the
   celebration time after it finished (8 s); otherwise `idle` (including snoozed, stale and
   finished-and-unseen sessions).
+- With `herd.fill_to` set, empty slots are sent as `night` (a deer asleep on the ground) until
+  that many deer are shown; a session that starts takes such a slot over.
 - `g ...` is sent when the line would differ from the last one sent, checked after every hook
   and at least twice a second, and again whenever the bridge resends everything (`resync`,
   boot banner, reconnect).

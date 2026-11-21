@@ -130,11 +130,11 @@ class FillTo(HerdTestBase):
         self.addCleanup(reporter.close)
         return reporter
 
-    def test_empty_slots_get_quiet_deer_up_to_the_minimum(self) -> None:
+    def test_empty_slots_get_sleeping_deer_up_to_the_minimum(self) -> None:
         reporter = self.make_filled(3)
-        self.assertEqual(reporter.line(), "g idle idle idle -")
+        self.assertEqual(reporter.line(), "g night night night -")
         self.buddy.set("aaaaaaaa-1", "working", START)
-        self.assertEqual(reporter.line(), "g working idle idle -")
+        self.assertEqual(reporter.line(), "g working night night -")
         self.buddy.set("bbbbbbbb-2", "alert", START)
         self.buddy.set("cccccccc-3", "working", START)
         self.buddy.set("dddddddd-4", "working", START)
@@ -144,16 +144,16 @@ class FillTo(HerdTestBase):
         reporter = self.make_filled(4)
         self.buddy.set("aaaaaaaa-1", "working", START)
         self.buddy.set("bbbbbbbb-2", "working", START)
-        self.assertEqual(reporter.line(), "g working working idle idle")
+        self.assertEqual(reporter.line(), "g working working night night")
         self.buddy.end("aaaaaaaa-1")
-        self.assertEqual(reporter.line(), "g idle working idle idle")
+        self.assertEqual(reporter.line(), "g night working night night")
         self.assertEqual([entry and entry["session"] for entry in reporter.status()],
                          [None, "bbbbbbbb", None, None])
 
-    def test_filler_sleeps_at_night(self) -> None:
-        reporter = self.make_filled(2)
-        self.buddy.mood = "night"
-        self.assertEqual(reporter.line(), "g night night - -")
+    def test_a_quiet_session_stands_while_fillers_sleep(self) -> None:
+        reporter = self.make_filled(3)
+        self.buddy.set("aaaaaaaa-1", "idle", START)
+        self.assertEqual(reporter.line(), "g idle night night -")
 
     def test_zero_means_only_real_sessions(self) -> None:
         self.assertEqual(self.make_filled(0).line(), "g - - - -")
