@@ -7,7 +7,10 @@
 # the background bridge, or touch your Claude Code settings: it prints those commands at the end
 # for you to run when the board is plugged in. See docs\README_WINDOWS.md.
 
-$ErrorActionPreference = "Stop"
+# Not "Stop": Windows PowerShell 5.1 turns anything a native program prints on stderr (pip
+# warnings, unittest's normal output) into an error when output is redirected. Exit codes are
+# checked explicitly instead.
+$ErrorActionPreference = "Continue"
 $repo = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $repo
 
@@ -50,11 +53,14 @@ Write-Host "== installing Python packages into .venv (a few minutes the first ti
 if ($LASTEXITCODE -ne 0) { Write-Host "Package install failed; see the messages above."; exit 1 }
 
 Write-Host "== checking the install (contract tests, no board needed)"
-& $venvPython -m unittest discover -s tests\contracts -t . 2>&1 | Select-Object -Last 3
-if ($LASTEXITCODE -ne 0) { Write-Host "The contract tests failed on this machine; fix that before going on."; exit 1 }
+$testOutput = cmd /c "`"$venvPython`" -m unittest discover -s tests\contracts -t . 2>&1"
+$testExit = $LASTEXITCODE
+$testOutput | Select-Object -Last 3
+if ($testExit -ne 0) { $testOutput | Select-Object -Last 40; Write-Host "The contract tests failed on this machine; fix that before going on."; exit 1 }
 
 Write-Host "== serial ports on this PC"
 & $venvPython -m deskbuddy.device.serial_scan
+$global:LASTEXITCODE = 0   # "no board plugged in" is not a setup failure
 
 Write-Host @"
 
@@ -76,3 +82,4 @@ Next, with the board plugged in by a USB DATA cable (see docs\README_WINDOWS.md 
 Steps 6 and 7 write outside the repo: %USERPROFILE%\.desk-buddy, one scheduled task, and
 %USERPROFILE%\.claude\settings.json (backed up first). Both have --uninstall.
 "@
+exit 0
