@@ -24,7 +24,8 @@ bridge `1A86:55D3`, through a USB-A to USB-C adapter, Windows 10, Python 3.10.6)
 | The herd (one deer per session) | yes | nine deer, colours and transparency correct, each follows its own session |
 | Deer keeps running during background work | partly | seen live: a deer stayed running for 85 s after its reply ended while a background command ran. Subagents are covered by tests and by the same code path, not yet watched on the cube |
 | Status line | command checked by hand | not yet seen inside a Claude Code session |
-| Wi-Fi setup, OTA | no | |
+| Wi-Fi setup, board on a charger | yes | 2026-11-21: joined a 2.4 GHz network first try; unplugged from the PC, the bridge found `lump.local` and reconnected over Wi-Fi 18 s after losing USB. Signal -73 dBm at the desk, ping 50 to 670 ms |
+| OTA updates over Wi-Fi | no | |
 | Sounds (winsound) | no | installed muted (`"enabled": false` in `sounds.json`) |
 
 Safe-area inset (12 px) and prism corner radius (18 px) in `config\display.yaml` are still

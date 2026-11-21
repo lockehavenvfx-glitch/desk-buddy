@@ -19,7 +19,9 @@ herd).
 - On hold by the owner's choice, do not build: showing CPU / RAM / GPU / VRAM on the cube, and
   per-deer scale or speed.
 - On a new machine: `setup_windows.ps1`, then README_WINDOWS.md section 0.
-- Not yet tried on hardware: Wi-Fi setup, OTA, `flash --restore`, sounds (installed muted),
+- Since 2026-11-21 the board runs on a USB charger and the bridge reaches it over Wi-Fi
+  (`lump.local:4210`), not COM3. `flash` needs it plugged back into the PC.
+- Not yet tried on hardware: OTA, `flash --restore`, sounds (installed muted),
   start-at-logon after a reboot.
 - Stubbed on purpose: the Claude desktop app watcher (`NullWatcher`), tap gags and `/play`
   animations (deer art has no events), `meeting` and `letter` art.
