@@ -22,6 +22,7 @@ bridge `1A86:55D3`, through a USB-A to USB-C adapter, Windows 10, Python 3.10.6)
 | Bridge as a scheduled task | yes, started by hand | connects over USB; the flash tool's stop and restart works; start at logon after a reboot not yet observed |
 | Hooks driving the board | yes | real Claude Code sessions drive it; hooks were picked up by sessions that were already open |
 | The herd (one deer per session) | yes | nine deer, colours and transparency correct, each follows its own session |
+| Deer keeps running during background work | partly | seen live: a deer stayed running for 85 s after its reply ended while a background command ran. Subagents are covered by tests and by the same code path, not yet watched on the cube |
 | Status line | command checked by hand | not yet seen inside a Claude Code session |
 | Wi-Fi setup, OTA | no | |
 | Sounds (winsound) | no | installed muted (`"enabled": false` in `sounds.json`) |
@@ -179,6 +180,10 @@ deskbuddy.hook_client http://127.0.0.1:47823/hook` directly, with no shell. If t
 running the hook exits silently. Run step 2.3 first: the hooks need that venv. Restart Claude
 Code sessions afterwards. Another config folder: `--config-dir PATH`.
 
+Fifteen events are registered. The last two added, `SubagentStart` and `SubagentStop`, are what
+keep a deer running while its session's agents work. If you installed the hooks before they
+were added, run the installer again: it adds what is missing and changes nothing else.
+
 ### 2.5 Optional: Wi-Fi
 
 ```powershell
@@ -252,15 +257,32 @@ still count every session. `GET /status` has a `herd` array: one entry per slot,
 | `slots` | where deer stand (`layer`, `x` centre, `y` bottom, as fractions of the panel); their count is the most deer shown |
 | `states` | which manifest animation each per-deer state plays |
 | `fill_to` | always show at least this many deer; a slot with no session gets a deer asleep on the ground (0 = only real sessions) |
+| `busy_timeout_minutes` | how long a subagent, tool call or background command that was never reported finished keeps its deer running (60) |
 
 What a deer means, as set up now: **asleep** = no Claude Code session in that slot; **standing** =
 a session with nothing happening; **running** = a session that is working; **looking at you and
 nodding** = that session needs you; **antler toss** = it just finished (8 s). Deer that play the
 same cycle are out of step with each other (each slot starts its loop a fraction of the way in).
 
+"Working" includes work that goes on after the session's reply has ended: subagents, one long
+tool call, and background shell commands. The bridge counts these from the hook events
+(`SubagentStart`/`SubagentStop`, `PreToolUse`/`PostToolUse`) and from the list of running
+background tasks that Claude Code sends when a reply or a subagent ends; that list wins when it
+is present. The deer keeps running until the last of them finishes, with no antler toss in
+between. `bridge.log` says what it counted, for example
+`herd: df23b6c0 has 1 shell, 2 subagent running in the background`.
+
+Limits of that:
+- A background command that finishes without waking its session is only noticed at that
+  session's next reply, or after `busy_timeout_minutes`.
+- After the bridge restarts it has forgotten what was in flight; a session's agents are picked
+  up again when that session next ends a reply.
+- A session that needs you shows that, even if it also has agents running.
+
 The bridge only learns a session exists when it fires a hook, so a session that was open before
-the hooks were installed stays asleep until you next use it. A running deer goes back to
-standing after 8 minutes without events, and a session silent for 6 hours loses its deer.
+the hooks were installed stays asleep until you next use it. A running deer with nothing in
+flight goes back to standing after 8 minutes without events, and a session silent for 6 hours
+loses its deer.
 At most 12 slots (firmware array size `HERD_MAX_SLOTS`, also in `deskbuddy\art\herdbin.py` and
 `deskbuddy\config.py`).
 

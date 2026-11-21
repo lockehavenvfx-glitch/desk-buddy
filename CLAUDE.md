@@ -13,6 +13,11 @@ herd).
 
 - Working end to end on the owner's PC since 2026-11-20: firmware and deer art on the board,
   the bridge as scheduled task `DeskBuddyBridge`, hooks in `~/.claude/settings.json`.
+- A deer runs while its session has work in flight (subagents, a long tool call, background
+  shell commands), not only while hook events arrive: `deskbuddy/herd.py`, PROTOCOL.md
+  section 8. Fifteen hook events are installed, including `SubagentStart`/`SubagentStop`.
+- On hold by the owner's choice, do not build: showing CPU / RAM / GPU / VRAM on the cube, and
+  per-deer scale or speed.
 - On a new machine: `setup_windows.ps1`, then README_WINDOWS.md section 0.
 - Not yet tried on hardware: Wi-Fi setup, OTA, `flash --restore`, sounds (installed muted),
   start-at-logon after a reboot.
@@ -164,4 +169,11 @@ design of upstream's test, not of the bridge.
   connection and the bridge drops the request.
 - PlatformIO needs `PLATFORMIO_CORE_DIR=<repo>\.platformio`; `deskbuddy.flash` and
   `deskbuddy.ota` set it themselves.
-- Commit locally at milestones on `windows-port`; pushing is the owner's call.
+- Hook payloads carry more than Claude Code's docs list (`background_tasks` on `Stop` and
+  `SubagentStop`). To learn a payload's shape, log field names only, never values: prompts and
+  commands pass through there.
+- Two tests that start real subprocesses (`tests.port.test_hooks` status line, and
+  `tests.port.test_end_to_end`) each failed once in a full run while the PC was busy and passed
+  alone and on the next full run. Cause not found; rerun before believing a single failure.
+- Commit locally at milestones on `windows-port`; push to `origin` (the owner's private repo)
+  when the owner asks. `upstream` is joebentham's repo: never push there.

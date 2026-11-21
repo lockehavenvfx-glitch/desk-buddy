@@ -84,7 +84,8 @@ session unseen (unless you are looking at it), starts a celebration (8 s, or 3.5
 session is alert or working), and plays `finished` or `finished_while_busy`.
 
 Upstream's installer registers eleven events. Its bridge also handles `PermissionDenied` and
-`ElicitationResult`. **Port:** the installer registers all thirteen.
+`ElicitationResult`. **Port:** the installer registers all thirteen, plus `SubagentStart` and
+`SubagentStop` for the herd (section 8): fifteen in all. Upstream's bridge ignores those two.
 
 ### Merging sessions into one mood
 

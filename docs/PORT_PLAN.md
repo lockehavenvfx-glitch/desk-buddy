@@ -352,6 +352,20 @@ Everything above was written before the board was plugged in. What turned out to
 - This is where the firmware stops being a small patch on upstream: about 170 lines in one
   delimited block plus five one-line hooks.
 - Nine sprites at 24 fps drew without complaint on the ESP32-S3.
+- Upstream's bridge only knows "an event arrived", so a session whose reply had ended looked
+  finished while its subagents or a long command were still going, and its deer stood still.
+  `deskbuddy/herd.py` now tracks work in flight itself: start/stop pairs keyed by `agent_id`
+  and `tool_use_id`, and the `background_tasks` list Claude Code puts on `Stop` and
+  `SubagentStop`, which is authoritative when present and also covers background shell
+  commands. Nothing in upstream's bridge changed; the reporter sees each hook payload first.
+- That list is not in Claude Code's hook documentation as we read it. Its shape was found by
+  logging field names (never values) from real events: `{id, type: "subagent" | "shell",
+  status: "running", description, agent_type | command}`. The reporter still logs the field
+  names of each new event shape once, so a change in a later Claude Code version shows up in
+  `bridge.log`.
+- A finished background task re-invokes its session, which then ends a reply with a fresh
+  list, so the count corrects itself. The 60-minute `busy_timeout_minutes` only matters for
+  work that ends without the session speaking again.
 
 **Process**
 - Tests that read the owner-editable YAML (`config/states.yaml`, `config/herd.yaml`) broke every
