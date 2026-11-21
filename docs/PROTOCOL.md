@@ -264,10 +264,18 @@ The launcher (`deskbuddy.bridge_main`) runs a herd reporter beside upstream's `B
 - Each session keeps the first free slot from when it is first seen until it is removed
   (`SessionEnd`, or silent for 6 h). A session that arrives when every slot is taken has no
   deer; it is still counted in `o`. `app:` sessions (Chat/Cowork) are not given deer.
-- A session's deer state: `night` for every deer when the merged mood is `night`; otherwise
-  `alert` if the session's effective state is alert; `working` if working; `done` for the
-  celebration time after it finished (8 s); otherwise `idle` (including snoozed, stale and
-  finished-and-unseen sessions).
+- A session's deer state, first match: `alert` if the session's effective state is alert;
+  `working` if it is working **or has work in flight**; `night` when the merged mood is `night`;
+  `done` for the celebration time after it finished (8 s); otherwise `idle` (including snoozed,
+  stale and finished-and-unseen sessions).
+- Work in flight is counted from the hook events themselves, because upstream only knows that
+  "an event arrived": `SubagentStart` adds one and `SubagentStop` removes it; `PreToolUse` adds
+  one and `PostToolUse`, `PostToolUseFailure` or `PermissionDenied` removes it (matched by
+  `agent_id` / `tool_use_id` when present, otherwise oldest first). So a session whose main
+  reply has ended keeps a running deer while its subagents work, and during one long command.
+  An entry not heard of for `herd.busy_timeout_minutes` (60) is dropped, since an interrupted
+  call never reports its end. `SessionEnd` clears the session's entries. The port's hook
+  installer registers `SubagentStart` and `SubagentStop` for this (fifteen events in all).
 - With `herd.fill_to` set, empty slots are sent as `night` (a deer asleep on the ground) until
   that many deer are shown; a session that starts takes such a slot over.
 - `g ...` is sent when the line would differ from the last one sent, checked after every hook

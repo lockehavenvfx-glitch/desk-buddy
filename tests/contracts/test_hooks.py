@@ -17,11 +17,12 @@ from deskbuddy.contracts import HookInstaller
 from deskbuddy.errors import HookInstallError
 from tests.contracts.support import small_config
 
-# Upstream's eleven events plus the two its bridge handles but its installer never registered.
+# Upstream's eleven events, the two its bridge handles but its installer never registered, and
+# the two subagent events the herd reporter uses to know a session still has agents running.
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PermissionDenied",
           "PostToolUse", "PostToolUseFailure", "Notification", "Elicitation", "ElicitationResult",
-          "Stop", "StopFailure", "SessionEnd")
-NO_MATCHER = ("Stop", "UserPromptSubmit")
+          "Stop", "StopFailure", "SessionEnd", "SubagentStart", "SubagentStop")
+NO_MATCHER = ("Stop", "UserPromptSubmit", "SubagentStart", "SubagentStop")
 UPSTREAM_SHELL_HOOK = ("curl -s -m 1 -o /dev/null -H 'Content-Type: application/json' "
                        "--data-binary @- http://127.0.0.1:{port}/hook || true")
 BACKUP_NAME = re.compile(r"^settings\.json\.bak-\d{8}-\d{6}$")

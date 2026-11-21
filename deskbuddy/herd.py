@@ -21,6 +21,8 @@ log = logging.getLogger("deskbuddy.herd")
 
 HERD_COMMAND = "g"
 EMPTY_SLOT = "-"
+SECONDS_PER_MINUTE = 60.0
+MAX_LOGGED_SHAPES = 64        # distinct (event, field names) lines written to bridge.log, then no more
 TICK_SECONDS = 0.5           # the line is checked at least this often
 APP_PREFIX = "app:"          # Chat/Cowork sessions from the window watcher: no deer
 SESSION_ID_CHARS = 8         # GET /status shows session ids cut to this many characters
@@ -70,6 +72,12 @@ class HerdReporter:
         self._waiting: list[str] = []          # sessions with no slot, longest waiting first
         self._last_sent: Optional[str] = None
         self._send_lock = threading.Lock()     # taken before buddy.lock, never after it
+        # Work still in flight per session: subagents started and tool calls begun but not yet
+        # finished, each with the time it was last heard of. Guarded by _busy_lock (a leaf lock).
+        self._busy_lock = threading.Lock()
+        self._in_flight: dict[str, dict[str, float]] = {}
+        self._shapes: set[str] = set()
+        self._anonymous = 0
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -163,6 +171,77 @@ class HerdReporter:
         self._last_sent = None
         return False
 
+    def observe(self, payload: Mapping[str, object]) -> None:
+        """Note a Claude Code hook event (called for every POST /hook, before upstream sees it).
+
+        Upstream only knows "an event arrived", so a session whose main turn has ended looks
+        finished even while its subagents work, and one long command (a render, a build)
+        looks like silence. This keeps count of what has started and not finished:
+        SubagentStart..SubagentStop, and PreToolUse..PostToolUse / PostToolUseFailure /
+        PermissionDenied. A session with anything in flight is busy. Never raises.
+        """
+        event = payload.get("hook_event_name")
+        sid = payload.get("session_id")
+        if not isinstance(event, str) or not isinstance(sid, str):
+            return
+        shape = f"{event}: {', '.join(sorted(str(key) for key in payload))}"
+        now = self._now()
+        with self._busy_lock:
+            if shape not in self._shapes and len(self._shapes) < MAX_LOGGED_SHAPES:
+                self._shapes.add(shape)
+                log.info("hook fields seen for %s", shape)       # names only, never values
+            flights = self._in_flight.setdefault(sid, {})
+            if event == "SubagentStart":
+                flights[self._key("agent", payload.get("agent_id"))] = now
+            elif event == "SubagentStop":
+                self._finish(flights, "agent", payload.get("agent_id"))
+            elif event == "PreToolUse":
+                flights[self._key("tool", payload.get("tool_use_id"))] = now
+            elif event in ("PostToolUse", "PostToolUseFailure", "PermissionDenied"):
+                self._finish(flights, "tool", payload.get("tool_use_id"))
+            elif event == "SessionEnd":
+                flights.clear()
+            if not flights:
+                self._in_flight.pop(sid, None)
+
+    def _key(self, kind: str, ident: object) -> str:
+        if isinstance(ident, str) and ident:
+            return f"{kind}:{ident}"
+        self._anonymous += 1
+        return f"{kind}:?{self._anonymous}"
+
+    @staticmethod
+    def _finish(flights: dict[str, float], kind: str, ident: object) -> None:
+        """Drop the matching entry; without an id, the oldest of that kind."""
+        if isinstance(ident, str) and f"{kind}:{ident}" in flights:
+            del flights[f"{kind}:{ident}"]
+            return
+        candidates = [key for key in flights if key.startswith(f"{kind}:")]
+        if candidates and not (isinstance(ident, str) and ident):
+            del flights[min(candidates, key=lambda key: flights[key])]
+
+    def busy(self, sid: str, now: float) -> bool:
+        """Has this session a subagent or tool call in flight, heard of within the busy timeout?
+
+        The timeout exists because an interrupted call (Esc) fires no closing event; without
+        it such a deer would run forever.
+        """
+        limit = self._herd.busy_timeout_minutes * SECONDS_PER_MINUTE
+        with self._busy_lock:
+            flights = self._in_flight.get(sid)
+            if not flights:
+                return False
+            for key in [key for key, seen in flights.items() if now - seen > limit]:
+                del flights[key]
+            if not flights:
+                del self._in_flight[sid]
+                return False
+            return True
+
+    def in_flight(self, sid: str) -> int:
+        with self._busy_lock:
+            return len(self._in_flight.get(sid, {}))
+
     def _snapshot(self) -> list[Optional[tuple[str, str]]]:
         """(session id, deer state) per slot, read under buddy.lock."""
         now = self._now()
@@ -174,7 +253,7 @@ class HerdReporter:
             sessions = buddy.sessions
             self._assign(sessions)
             return [
-                None if sid is None else (sid, self._state(sessions[sid], mood, now, done_seconds))
+                None if sid is None else (sid, self._state(sid, sessions[sid], mood, now, done_seconds))
                 for sid in self._slots
             ]
 
@@ -196,12 +275,14 @@ class HerdReporter:
             if sid is None:
                 self._slots[index] = self._waiting.pop(0)
 
-    def _state(self, session: Session, mood: str, now: float, done_seconds: float) -> str:
+    def _state(self, sid: str, session: Session, mood: str, now: float, done_seconds: float) -> str:
+        effective = self._effective(session, now)
+        if effective == "alert":
+            return "alert"
+        if effective == "working" or self.busy(sid, now):
+            return "working"                     # agents or a long command still going: keep running
         if mood == "night":
             return "night"
-        effective = self._effective(session, now)
-        if effective in ("alert", "working"):
-            return effective
         changed = session.get("t")
         if (
             session.get("state") == "done"

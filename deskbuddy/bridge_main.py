@@ -159,6 +159,18 @@ def _herd_handler(handler: Any, reporter: HerdReporter) -> Any:
     return type("HerdHandler", (handler,), {"do_POST": do_post})
 
 
+def _wrap_hook(buddy: Any, reporter: HerdReporter) -> None:
+    """Replace buddy.hook on the instance so the herd reporter sees each hook payload first."""
+    upstream_hook: Any = buddy.hook
+
+    def hook(payload: Any) -> None:
+        if isinstance(payload, dict):
+            reporter.observe(cast("dict[str, object]", payload))
+        upstream_hook(payload)
+
+    setattr(buddy, "hook", hook)
+
+
 def _wrap_status(buddy: Any, reporter: HerdReporter) -> None:
     """Replace buddy.status on the instance with one that adds the `herd` key last."""
     upstream_status: Any = buddy.status
@@ -209,6 +221,7 @@ def build(
     link.on_ready = on_ready
     link.on_line = buddy.board_line
     _wrap_status(buddy, reporter)
+    _wrap_hook(buddy, reporter)
     setattr(module, "buddy", buddy)
     buddy.app = upstream.AppPages(buddy)
     buddy.calendar = upstream.Calendar()

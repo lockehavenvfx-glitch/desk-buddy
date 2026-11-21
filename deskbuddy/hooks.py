@@ -56,6 +56,9 @@ EVENTS: Mapping[str, Optional[str]] = {
     "Stop": None,
     "StopFailure": "*",
     "SessionEnd": "*",
+    # Not handled by upstream's bridge; the herd reporter counts running subagents with them.
+    "SubagentStart": None,
+    "SubagentStop": None,
 }
 HOOK_MODULE = "deskbuddy.hook_client"
 STATUSLINE_MODULE = "deskbuddy.statusline"

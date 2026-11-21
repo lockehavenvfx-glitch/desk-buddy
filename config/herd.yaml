@@ -31,6 +31,10 @@ herd:
   # Always show at least this many deer. A slot with no Claude Code session gets a deer asleep
   # on the ground (the `night` state below). 0 = only real sessions have deer.
   fill_to: 9
+  # A deer keeps running while its session has subagents or a command still going, even after
+  # the main reply has finished. An interrupted call (Esc) never reports that it ended, so
+  # anything unfinished is forgotten after this many minutes without news of it.
+  busy_timeout_minutes: 60
   # Which animation (from the art manifest) each per-deer state plays.
   #   idle     session exists, nothing happening      working  session is busy
   #   alert    session needs you                      done     session just finished

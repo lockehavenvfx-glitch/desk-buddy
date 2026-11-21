@@ -159,6 +159,97 @@ class FillTo(HerdTestBase):
         self.assertEqual(self.make_filled(0).line(), "g - - - -")
 
 
+class InFlightWork(HerdTestBase):
+    """A session with subagents or a command still going keeps its deer running."""
+
+    SID = "aaaaaaaa-1"
+
+    def hook(self, reporter: HerdReporter, event: str, **extra: object) -> None:
+        reporter.observe({"hook_event_name": event, "session_id": self.SID, **extra})
+
+    def finished_session(self) -> HerdReporter:
+        reporter = self.make()
+        self.buddy.set(self.SID, "done", START - 600)        # main reply ended ten minutes ago
+        self.assertEqual(self.tokens(reporter)[0], "idle")
+        return reporter
+
+    def test_running_subagent_keeps_the_deer_running_after_stop(self) -> None:
+        reporter = self.finished_session()
+        self.hook(reporter, "SubagentStart", agent_id="agent-1")
+        self.hook(reporter, "SubagentStart", agent_id="agent-2")
+        self.assertEqual(self.tokens(reporter)[0], "working")
+        self.hook(reporter, "SubagentStop", agent_id="agent-1")
+        self.assertEqual(self.tokens(reporter)[0], "working")
+        self.hook(reporter, "SubagentStop", agent_id="agent-2")
+        self.assertEqual(self.tokens(reporter)[0], "idle")
+
+    def test_long_command_keeps_the_deer_running(self) -> None:
+        reporter = self.finished_session()
+        self.hook(reporter, "PreToolUse", tool_use_id="toolu_1", tool_name="Bash")
+        self.clock.now += 20 * 60                             # far past upstream's 8 minute stale rule
+        self.assertEqual(self.tokens(reporter)[0], "working")
+        self.hook(reporter, "PostToolUse", tool_use_id="toolu_1", tool_name="Bash")
+        self.assertEqual(self.tokens(reporter)[0], "idle")
+
+    def test_failed_and_denied_calls_also_end(self) -> None:
+        reporter = self.finished_session()
+        self.hook(reporter, "PreToolUse", tool_use_id="a")
+        self.hook(reporter, "PreToolUse", tool_use_id="b")
+        self.hook(reporter, "PostToolUseFailure", tool_use_id="a")
+        self.hook(reporter, "PermissionDenied", tool_use_id="b")
+        self.assertEqual(self.tokens(reporter)[0], "idle")
+        self.assertEqual(reporter.in_flight(self.SID), 0)
+
+    def test_events_without_ids_are_paired_in_order(self) -> None:
+        reporter = self.finished_session()
+        self.hook(reporter, "SubagentStart")
+        self.hook(reporter, "PreToolUse")
+        self.assertEqual(reporter.in_flight(self.SID), 2)
+        self.hook(reporter, "PostToolUse")
+        self.assertEqual(self.tokens(reporter)[0], "working")
+        self.hook(reporter, "SubagentStop")
+        self.assertEqual(self.tokens(reporter)[0], "idle")
+
+    def test_an_interrupted_call_is_forgotten_after_the_timeout(self) -> None:
+        reporter = self.finished_session()
+        self.hook(reporter, "PreToolUse", tool_use_id="never-finishes")
+        self.clock.now += 59 * 60
+        self.assertEqual(self.tokens(reporter)[0], "working")
+        self.clock.now += 2 * 60
+        self.assertEqual(self.tokens(reporter)[0], "idle")
+        self.assertEqual(reporter.in_flight(self.SID), 0)
+
+    def test_needs_you_still_wins_and_session_end_clears(self) -> None:
+        reporter = self.make()
+        self.buddy.set(self.SID, "alert", START)
+        self.hook(reporter, "SubagentStart", agent_id="agent-1")
+        self.assertEqual(self.tokens(reporter)[0], "alert")
+        self.hook(reporter, "SessionEnd")
+        self.assertEqual(reporter.in_flight(self.SID), 0)
+
+    def test_busy_session_runs_at_night_while_the_rest_sleep(self) -> None:
+        reporter = self.make()
+        self.buddy.set(self.SID, "done", START - 600)
+        self.buddy.set("bbbbbbbb-2", "idle", START - 600)
+        self.buddy.mood = "night"
+        self.hook(reporter, "SubagentStart", agent_id="agent-1")
+        self.assertEqual(self.tokens(reporter)[:2], ["working", "night"])
+
+    def test_bad_payloads_are_ignored(self) -> None:
+        reporter = self.make()
+        reporter.observe({})
+        reporter.observe({"hook_event_name": "PreToolUse"})
+        reporter.observe({"hook_event_name": 5, "session_id": self.SID})
+        self.assertEqual(reporter.in_flight(self.SID), 0)
+
+    def test_one_sessions_work_does_not_move_another_deer(self) -> None:
+        reporter = self.make()
+        self.buddy.set(self.SID, "done", START - 600)
+        self.buddy.set("bbbbbbbb-2", "done", START - 600)
+        self.hook(reporter, "SubagentStart", agent_id="agent-1")
+        self.assertEqual(self.tokens(reporter)[:2], ["working", "idle"])
+
+
 class SlotAssignment(HerdTestBase):
     def test_first_free_slot_and_stable(self) -> None:
         reporter = self.make()
@@ -263,7 +354,8 @@ class DeerStates(HerdTestBase):
 
     def test_night_for_every_deer(self) -> None:
         reporter = self.make()
-        self.buddy.set("aaaaaaaa-1", "working", START)
+        # Upstream only reports night when no session is working, so every deer here is quiet.
+        self.buddy.set("aaaaaaaa-1", "done", START - 600)
         self.buddy.set("bbbbbbbb-2", "idle", START)
         self.buddy.mood = "night"
         self.assertEqual(reporter.line(), "g night night - -")

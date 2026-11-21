@@ -700,6 +700,7 @@ class HerdConfig:
     animations: Mapping[str, str]        # HERD_STATES name -> manifest animation name
     source: Path
     fill_to: int = 0                     # always show at least this many deer; extras are quiet ones with no session
+    busy_timeout_minutes: float = 60.0   # forget an unfinished subagent or tool call after this long
 
     def cell_size(self, layer: int, display: DisplayConfig) -> tuple[int, int]:
         """Pixel size of a layer's cell: the safe box scaled by the layer's scale (at least 1x1)."""
@@ -767,6 +768,7 @@ def load_herd(path: Optional[Path] = None) -> HerdConfig:
         animations={name: states.text(name) for name in HERD_STATES},
         source=source,
         fill_to=herd.integer("fill_to", 0, len(slots)) if herd.has("fill_to") else 0,
+        busy_timeout_minutes=herd.number("busy_timeout_minutes", 1.0) if herd.has("busy_timeout_minutes") else 60.0,
     )
 
 
